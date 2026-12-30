@@ -1,19 +1,24 @@
 """Runs yt-dlp and tracks the state of each download."""
+import hashlib
 import os
+import shutil
 import subprocess
 import sys
-import tempfile
 import threading
+import time
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 from urllib.parse import urlparse
 
+from session import SessionFolder
+from sites import probe
+
 FORMATS = ("video", "mp3")
 FINAL_STATES = ("done", "failed", "cancelled")
 CONVERTERS = ("Merger", "ExtractAudio", "FixupM3u8")
 MARK = "@@"
-TEMP_ROOT = Path(tempfile.gettempdir()) / "video-downloader-helper"
+PARTIAL_DAYS = 7
 
 
 @dataclass(frozen=True)
@@ -81,16 +86,68 @@ def netscape_cookies(cookies):
     return "\n".join(lines) + "\n"
 
 
-def build_command(request, output_dir, cookie_file=None):
-    # Separate mp3 folder: yt-dlp deletes the source file after converting. In the same
-    # folder that could be a video downloaded earlier.
-    folder = output_dir / "mp3" if request.format == "mp3" else output_dir
+def short_hash(value):
+    return hashlib.sha256(repr(value).encode()).hexdigest()[:12]
+
+
+class Workspace:
+    """Where a download is written.
+
+    yt-dlp works in a partial folder that belongs to one request, and moves the file out when it is
+    complete. So an interrupted file never looks finished, and two downloads never share one.
+    """
+
+    def __init__(self, request, output_dir):
+        # Separate mp3 folder: a video downloaded earlier must not count as the source of an mp3,
+        # because yt-dlp deletes the source after converting.
+        self.folder = output_dir / "mp3" if request.format == "mp3" else output_dir
+        self.partial = self.folder / ".partial" / short_hash(request.key)
+
+    def open(self):
+        self.partial.mkdir(parents=True, exist_ok=True)
+        for half_converted in self.partial.glob("*.mp3"):
+            half_converted.unlink()
+
+    def started(self):
+        """When this download first started. A resumed stream needs the same name to find its parts."""
+        record = self.partial / "started.txt"
+        if not record.exists():
+            record.write_text(f"{datetime.now():%Y%m%d_%H%M%S}")
+        return record.read_text()
+
+    def finish(self):
+        shutil.rmtree(self.partial, ignore_errors=True)
+        try:
+            self.partial.parent.rmdir()
+        except OSError:
+            pass  # another download is using it
+
+
+def delete_old_partials(output_dir):
+    """Forget interrupted downloads that nobody resumed."""
+    oldest = time.time() - PARTIAL_DAYS * 24 * 3600
+    for folder in (output_dir, output_dir / "mp3"):
+        for partial in (folder / ".partial").glob("*"):
+            if partial.stat().st_mtime < oldest:
+                shutil.rmtree(partial, ignore_errors=True)
+
+
+def file_name(request, workspace):
     if is_stream(request.url):
         prefix = "audio" if request.format == "mp3" else "video"
-        name = f"{prefix}_{datetime.now():%Y%m%d_%H%M%S}_{request.id[:4]}.%(ext)s"
-    else:
-        name = "%(uploader,channel,extractor)s - %(title).60s [%(id)s].%(ext)s"
+        return f"{prefix}_{workspace.started()}_{short_hash(request.url)[:4]}.%(ext)s"
+    if probe(request.url)["extractor"]:
+        return "%(uploader,channel,extractor)s - %(title).60s [%(id)s].%(ext)s"
+    # On other sites the title and id can be just "video", so the link tells two videos apart.
+    return f"%(title).60s [{short_hash(request.url)[:8]}].%(ext)s"
 
+
+def literal_path(path):
+    """yt-dlp expands %NAME% and $NAME in folder names. Doubling the sign keeps it as is."""
+    return str(path).replace("%", "%%").replace("$", "$$")
+
+
+def build_command(request, workspace, cookie_file=None):
     command = [
         sys.executable, "-m", "yt_dlp", "--ignore-config", "--encoding", "utf-8", "--color", "never",
         "--abort-on-unavailable-fragments",  # by default yt-dlp skips them and leaves a video with gaps
@@ -101,7 +158,9 @@ def build_command(request, output_dir, cookie_file=None):
         "--progress-template", f"postprocess:{MARK}post %(progress.postprocessor)s",
         "--print", f"before_dl:{MARK}title %(title)s",
         "--print", f"after_move:{MARK}file %(filepath)s",
-        "-o", str(folder).replace("%", "%%") + "/" + name,
+        "-P", f"home:{literal_path(workspace.folder)}",
+        "-P", f"temp:{literal_path(workspace.partial)}",
+        "-o", file_name(request, workspace),
     ]
     if request.format == "mp3":
         command += ["-x", "--audio-format", "mp3", "--audio-quality", "0"]
@@ -132,36 +191,10 @@ def parse_percent(fields):
     return None
 
 
-class SessionFolder:
-    """Temporary folder for cookie files, deleted on close or by the next start after a crash."""
-
-    def __init__(self, root=TEMP_ROOT):
-        root.mkdir(parents=True, exist_ok=True)
-        for old in root.iterdir():
-            self._remove(old)
-        self.path = Path(tempfile.mkdtemp(dir=root))
-        # Windows refuses to delete an open file, which is how other helpers know this folder is in use.
-        self._lock = open(self.path / "in-use.lock", "w")
-
-    @staticmethod
-    def _remove(folder):
-        try:
-            (folder / "in-use.lock").unlink(missing_ok=True)
-            for file in folder.iterdir():
-                file.unlink()
-            folder.rmdir()
-        except OSError:
-            pass  # another running helper owns it
-
-    def close(self):
-        self._lock.close()
-        self._remove(self.path)
-
-
 class Download:
     def __init__(self, request, output_dir, session_folder, emit):
         self.request = request
-        self._output_dir = output_dir
+        self._workspace = Workspace(request, output_dir)
         self._cookie_file = session_folder / f"cookies-{threading.get_ident()}-{id(self)}.txt"
         self._emit = emit
         self._lock = threading.Lock()
@@ -190,6 +223,7 @@ class Download:
         self._emit(self)
         error = None
         try:
+            self._workspace.open()
             for cookies in cookie_attempts(self.request):
                 error = self._attempt(cookies)
                 if not error or self._cancelled:
@@ -199,8 +233,10 @@ class Download:
         if self._cancelled:
             self._set(state="cancelled")
         elif error:
-            self._set(state="failed", error=error)
+            saved = f"{len(self.files)} saved, but not all: " if self.files else ""
+            self._set(state="failed", error=saved + error)
         else:
+            self._workspace.finish()
             self._set(state="done", percent=100)
 
     def cancel(self):
@@ -216,7 +252,7 @@ class Download:
         try:
             if cookies:
                 self._cookie_file.write_text(netscape_cookies(cookies), encoding="utf-8")
-            command = build_command(self.request, self._output_dir, self._cookie_file if cookies else None)
+            command = build_command(self.request, self._workspace, self._cookie_file if cookies else None)
             with self._lock:
                 if self._cancelled:
                     return None
@@ -259,6 +295,7 @@ class Downloads:
         self._output_dir = output_dir
         self._emit = emit
         self._session = SessionFolder()
+        delete_old_partials(output_dir)
         self._running = {}
         self._lock = threading.Lock()
 

@@ -71,7 +71,11 @@ async function describeStream(stream) {
 
 async function showStreams() {
   const key = `streams:${tab.id}`;
-  const found = (await chrome.storage.session.get(key))[key] ?? [];
+  const [{ documentId }, stored] = await Promise.all([
+    chrome.webNavigation.getFrame({ tabId: tab.id, frameId: 0 }),
+    chrome.storage.session.get(key),
+  ]);
+  const found = stored[key]?.[documentId] ?? [];
   const streams = withoutVariants(await Promise.all(found.map(describeStream)));
   streamCount = streams.length;
   showPage();

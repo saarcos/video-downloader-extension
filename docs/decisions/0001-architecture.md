@@ -50,7 +50,7 @@ A local server that is always running. The user has to start it, and it needs pr
 
 - **Download.** Link, format (video or mp3) and state. Only the helper changes the state. The extension displays it.
 - **States.** `starting`, `downloading`, `converting`, and a final one, which is `done`, `failed` or `cancelled`.
-- **Detected stream.** A `.m3u8` or `.mpd` link seen in a tab, with the headers Chrome sent. It is deleted when the tab closes or loads another page.
+- **Detected stream.** A `.m3u8` or `.mpd` link seen in a tab, with the headers Chrome sent. It belongs to one page, and is deleted when the tab closes.
 
 ## Edges
 

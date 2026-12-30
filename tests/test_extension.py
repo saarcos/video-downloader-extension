@@ -34,6 +34,16 @@ def helper_installed():
 
 
 @pytest.fixture
+def helper_missing(tmp_path):
+    # Test browsers fall back to the helper installed in the user's Chrome, so point them to a file that is not there.
+    for key in TEST_BROWSER_KEYS:
+        install.register(tmp_path / "missing.json", key)
+    yield
+    for key in TEST_BROWSER_KEYS:
+        install.unregister(key)
+
+
+@pytest.fixture
 def browser(tmp_path):
     temp = tmp_path / "temp"
     temp.mkdir()
@@ -42,6 +52,7 @@ def browser(tmp_path):
         context = playwright.chromium.launch_persistent_context(
             tmp_path / "profile", channel="chromium", headless=True, executable_path=os.environ.get("CHROMIUM_PATH"),
             args=[f"--disable-extensions-except={ROOT / 'extension'}", f"--load-extension={ROOT / 'extension'}"],
+            ignore_default_args=["--disable-back-forward-cache"],
             env={**os.environ, "VIDEO_DOWNLOADER_DIR": str(output), "TEMP": str(temp), "TMP": str(temp)},
         )
         worker = context.service_workers[0] if context.service_workers else context.wait_for_event("serviceworker")
@@ -57,7 +68,7 @@ def browser(tmp_path):
         def cookie_files():
             return list(temp.rglob("cookies-*.txt"))
 
-        yield SimpleNamespace(context=context, output=output, open_popup=open_popup, cookie_files=cookie_files)
+        yield SimpleNamespace(context=context, output=output, open_popup=open_popup, cookie_files=cookie_files, worker=worker)
         context.close()
 
 
@@ -109,17 +120,61 @@ def test_forgets_the_streams_of_the_previous_page(helper_installed, browser, sit
     assert popup.locator("#page-actions").is_visible()
 
 
-def test_closing_chrome_leaves_no_cookies_and_never_exposes_other_sites(helper_installed, browser, site):
+def test_going_back_shows_the_streams_of_that_page(helper_installed, browser, site):
+    page = play(browser, f"{site.url}/watch-open")
+    page.goto(f"{site.url}/clip.mp4")
+    page.evaluate("setTimeout(() => history.back(), 50)")
+    page.wait_for_function("document.title === 'Playing'")
+    popup = browser.open_popup(page)
+    popup.get_by_text("120p").wait_for()
+
+
+def test_downloading_a_file_from_the_page_keeps_its_streams(helper_installed, browser, site):
+    page = play(browser, f"{site.url}/watch-open")
+    with page.expect_download():
+        page.evaluate("location.href = '/file'")
+    popup = browser.open_popup(page)
+    popup.get_by_text("120p").wait_for()
+
+
+def test_sends_every_cookie_of_the_site_and_none_of_the_others(browser, site):
+    # Chrome accepts Secure cookies over http only from localhost
+    page = play(browser, f"{site.url}/watch-open".replace("127.0.0.1", "localhost"))
+    browser.worker.evaluate("""() => {
+      globalThis.sent = [];
+      const event = { addListener() {} };
+      chrome.runtime.connectNative = () => ({
+        postMessage: (m) => sent.push(m), onMessage: event, onDisconnect: event, disconnect() {},
+      });
+    }""")
     browser.context.add_cookies([{"name": "bank", "value": "private", "url": "https://bank.example"}])
+    popup = browser.open_popup(page)
+    popup.locator("#streams-summary").click()  # the simulated helper does not say that the site is unsupported
+    popup.locator("#stream-list").get_by_role("button", name="Video").first.click()
+    popup.wait_for_timeout(500)
+    [request] = browser.worker.evaluate("sent.filter((m) => m.type === 'start')")
+    assert {c["name"]: c["value"] for c in request["cookies"]} == {
+        "session": "letmein", "embedded": "partitioned-value"}
+
+
+def test_downloads_from_a_sandboxed_page(helper_installed, browser, site):
+    page = browser.context.new_page()
+    # Chrome has no cookie partition for these pages and answers with an error
+    page.route("**/clip.mp4", lambda route: route.fulfill(
+        content_type="text/html", body="<title>Sandboxed</title>", headers={"Content-Security-Policy": "sandbox"}))
+    page.goto(f"{site.url}/clip.mp4")
+    popup = browser.open_popup(page)
+    popup.locator("#page-actions").get_by_role("button", name="Video").click()
+    assert len(finish(popup, timeout=20_000)) == 1
+
+
+def test_closing_chrome_cancels_and_leaves_no_cookies(helper_installed, browser, site):
     site.segment_delay = 1
     popup = browser.open_popup(play(browser, f"{site.url}/watch"))
     popup.locator("#stream-list").get_by_role("button", name="Video").first.click()
     popup.locator("[data-state=downloading]").wait_for(timeout=30_000)
     screenshot(popup, "downloading")
-    [cookie_file] = browser.cookie_files()
-    cookies = cookie_file.read_text()
-    assert "letmein" in cookies
-    assert "private" not in cookies
+    assert len(browser.cookie_files()) == 1
 
     browser.context.close()
     deadline = time.monotonic() + 15
@@ -128,7 +183,7 @@ def test_closing_chrome_leaves_no_cookies_and_never_exposes_other_sites(helper_i
     assert browser.cookie_files() == []
 
 
-def test_explains_how_to_install_a_missing_helper(browser, site):
+def test_explains_how_to_install_a_missing_helper(helper_missing, browser, site):
     page = browser.context.new_page()
     page.goto(f"{site.url}/clip.mp4")
     popup = browser.open_popup(page)

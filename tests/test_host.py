@@ -10,7 +10,7 @@ import time
 from pathlib import Path
 
 import pytest
-from conftest import streams_in
+from conftest import seconds_in, streams_in
 
 HOST = Path(__file__).parents[1] / "host" / "host.py"
 FINAL = ("done", "failed", "cancelled")
@@ -110,6 +110,53 @@ def test_downloading_again_is_done_too(helper, site):
         helper.send(type="start", id=download_id, url=f"{site.url}/clip.mp4", format="mp3")
         result = helper.result(download_id)
         assert (result["state"], len(result["files"])) == ("done", 1)
+
+
+@pytest.mark.parametrize("format, folder", [("video", "."), ("mp3", "mp3")])
+def test_two_videos_with_the_same_name_are_both_kept(helper, site, format, folder):
+    for episode in ("ep1", "ep2"):
+        helper.send(type="start", id=episode, url=f"{site.url}/{episode}/video.mp4", format=format)
+    finished = [helper.wait_for(lambda m: m.get("download", {}).get("state") in FINAL)["download"] for _ in range(2)]
+    seconds = {d["id"]: seconds_in(helper.output / folder / d["files"][0]) for d in finished}
+    assert seconds == {"ep1": pytest.approx(2, abs=0.2), "ep2": pytest.approx(5, abs=0.2)}
+
+
+def test_a_conversion_that_was_cancelled_is_done_again(helper, site, media):
+    request = {"type": "start", "url": f"{site.url}/long.mp4", "format": "mp3"}
+    helper.send(id="first", **request)
+    helper.wait_for(lambda m: m.get("download", {}).get("state") == "converting")
+    time.sleep(0.7)  # let ffmpeg write part of the mp3
+    helper.send(type="cancel", id="first")
+    assert helper.result("first")["state"] == "cancelled"
+    assert not list((helper.output / "mp3").glob("*.mp3"))
+
+    helper.send(id="second", **request)
+    [name] = helper.result("second")["files"]
+    assert seconds_in(helper.output / "mp3" / name) == pytest.approx(seconds_in(media / "long.mp4"), abs=5)
+
+
+def test_a_cancelled_stream_is_resumed_and_leaves_nothing_behind(helper, site):
+    site.segment_delay = 0.4
+    helper.send(**stream_request(site))
+    helper.wait_for(lambda m: (m.get("download", {}).get("percent") or 0) >= 50)
+    helper.send(type="cancel", id="one")
+    helper.result("one")
+    site.requests.clear()
+    helper.send(**stream_request(site, id="two"))
+    [name] = helper.result("two")["files"]
+    assert len([r for r in site.requests if r.endswith(".ts")]) < 8
+    assert seconds_in(helper.output / name) == pytest.approx(8, abs=0.3)
+    assert [p.name for p in helper.output.iterdir()] == [name]
+
+
+def test_the_output_folder_can_contain_variable_signs(tmp_path, site):
+    folder = tmp_path / "100% $USERNAME"
+    folder.mkdir()
+    helper = Helper(folder)
+    helper.send(type="start", id="one", url=f"{site.url}/clip.mp4", format="video")
+    [name] = helper.result("one")["files"]
+    assert (helper.output / name).exists()
+    helper.close()
 
 
 def test_cancel_stops_a_running_download(helper, site):

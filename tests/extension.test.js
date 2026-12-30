@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { failActive, upsert } from "../extension/lib/downloads.js";
-import { readPlaylist, withoutVariants } from "../extension/lib/streams.js";
+import { addStream, readPlaylist, withoutVariants } from "../extension/lib/streams.js";
 
 const MASTER = `#EXTM3U
 #EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="a",URI="audio/en.m3u8"
@@ -35,4 +35,17 @@ test("the history forgets old finished downloads but never an active one", () =>
 test("losing the helper fails only what was running", () => {
   const result = failActive([{ id: "a", state: "converting" }, { id: "b", state: "done" }], "gone");
   assert.deepEqual(result, [{ id: "a", state: "failed", error: "gone" }, { id: "b", state: "done" }]);
+});
+
+test("a stream requested again appears once, with its latest link", () => {
+  let pages = addStream({}, "A", { url: "https://cdn.test/a.m3u8?token=1" });
+  pages = addStream(pages, "A", { url: "https://cdn.test/a.m3u8?token=2" });
+  assert.deepEqual(pages, { A: [{ url: "https://cdn.test/a.m3u8?token=2" }] });
+});
+
+test("a tab remembers the streams of its latest pages only", () => {
+  let pages = {};
+  for (let i = 0; i < 30; i++) pages = addStream(pages, `page${i}`, { url: "https://cdn.test/a.m3u8" });
+  assert.ok(pages.page29 && pages.page28);
+  assert.ok(!pages.page0);
 });

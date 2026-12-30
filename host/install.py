@@ -26,15 +26,21 @@ def extension_id():
     return "".join(chr(ord("a") + int(digit, 16)) for digit in digest)
 
 
+def in_batch(path):
+    """A batch file reads %NAME% as a variable. Doubling the sign keeps it as is."""
+    return str(path).replace("%", "%%")
+
+
 def write_files():
     """Write the launcher and the manifest that Chrome reads. Returns the manifest path."""
     GENERATED.mkdir(exist_ok=True)
     # Chrome may not have these programs in its PATH, so the launcher adds their folders.
     tools = {str(Path(found).parent) for tool in ("ffmpeg", "deno") if (found := shutil.which(tool))}
-    path_line = f'set "PATH={";".join(sorted(tools))};%PATH%"\n' if tools else ""
+    path_line = f'set "PATH={in_batch(";".join(sorted(tools)))};%PATH%"\n' if tools else ""
     launcher = GENERATED / "run_host.bat"
     launcher.write_text(
-        f'@echo off\nchcp 65001 >nul\n{path_line}"{sys.executable}" "{HOST_DIR / "host.py"}"\n', encoding="utf-8")
+        f'@echo off\nchcp 65001 >nul\n{path_line}"{in_batch(sys.executable)}" "{in_batch(HOST_DIR / "host.py")}"\n',
+        encoding="utf-8")
     manifest = GENERATED / f"{HOST_NAME}.json"
     manifest.write_text(json.dumps({
         "name": HOST_NAME,

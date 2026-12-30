@@ -1,16 +1,20 @@
-import os
+import atexit
 import subprocess
 import sys
-import tempfile
 from datetime import datetime
 from pathlib import Path
 from urllib.parse import urlparse
+
+from host.session import SessionFolder
 
 DOWNLOADS_DIR = Path(__file__).with_name("downloads")
 COOKIES_FILE = Path(__file__).with_name("cookies.txt")
 # X session (optional): only needed for sensitive posts or private accounts
 COOKIES_X_FILE = Path(__file__).with_name("cookies_x.txt")
 X_DOMAINS = ("x.com", "twitter.com", "t.co")
+
+session_folder = SessionFolder()
+atexit.register(session_folder.close)
 
 
 def is_x(url):
@@ -40,10 +44,9 @@ def write_cookie_file(cookie, url):
             continue
         name, value = pair.strip().split("=", 1)
         lines.append(f"{host}\t{subdomains}\t/\t{secure}\t{expires}\t{name}\t{value}")
-    fd, path = tempfile.mkstemp(suffix=".txt", prefix="cookies_")
-    with os.fdopen(fd, "w", encoding="utf-8") as f:
-        f.write("\n".join(lines) + "\n")
-    return path
+    path = session_folder.path / "cookies.txt"
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return str(path)
 
 
 def is_netscape(text):
@@ -69,7 +72,6 @@ if mp3_only:
 else:
     cmd = ["yt-dlp", "--merge-output-format", "mp4"]
     folder = DOWNLOADS_DIR
-temp_cookies = None
 
 # cookies.txt holds the session of another site: never send it to X
 x_link = is_x(url)
@@ -87,16 +89,14 @@ if cookies_file.exists():
             l for l in text.splitlines() if l.strip() and not l.lstrip().startswith("#")
         )
         if cookie:
-            temp_cookies = write_cookie_file(cookie, url)
-            cmd += ["--cookies", temp_cookies]
+            cmd += ["--cookies", write_cookie_file(cookie, url)]
             has_cookies = True
 
 if ".m3u8" in url:
     if not has_cookies:
         cookie = input("Paste the cookie (Request Headers -> Cookie): ").strip()
         if cookie:
-            temp_cookies = write_cookie_file(cookie, url)
-            cmd += ["--cookies", temp_cookies]
+            cmd += ["--cookies", write_cookie_file(cookie, url)]
     prefix = "audio" if mp3_only else "video"
     name = f"{prefix}_{datetime.now():%Y%m%d_%H%M%S}.%(ext)s"
     cmd += ["--referer", ""]
@@ -104,13 +104,9 @@ else:
     name = "%(uploader)s - %(title).60s [%(id)s].%(ext)s"
 
 cmd += ["-o", f"{folder}/{name}", url]
-try:
-    result = subprocess.run(cmd, check=False)
-    if x_link and result.returncode != 0 and not has_cookies:
-        print(
-            f"\nX did not return the {'audio' if mp3_only else 'video'}. If the post is sensitive or "
-            f"from a private account, paste your x.com cookie into {COOKIES_X_FILE.name} and try again."
-        )
-finally:
-    if temp_cookies:
-        os.remove(temp_cookies)
+result = subprocess.run(cmd, check=False)
+if x_link and result.returncode != 0 and not has_cookies:
+    print(
+        f"\nX did not return the {'audio' if mp3_only else 'video'}. If the post is sensitive or "
+        f"from a private account, paste your x.com cookie into {COOKIES_X_FILE.name} and try again."
+    )

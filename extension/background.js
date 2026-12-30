@@ -1,9 +1,8 @@
 import { failActive, isActive, upsert } from "./lib/downloads.js";
-import { streamKey } from "./lib/streams.js";
+import { addStream } from "./lib/streams.js";
 
 const HOST = "io.github.saarcos.video_downloader";
 const STREAM_URLS = ["*://*/*.m3u8*", "*://*/*.mpd*"];
-const STREAM_LIMIT = 30;
 const SENT_HEADERS = ["referer", "origin", "user-agent"];
 const HELPER_STOPPED = "The helper stopped before the download finished.";
 
@@ -11,39 +10,37 @@ const HELPER_STOPPED = "The helper stopped before the download finished.";
 
 let lastUpdate = Promise.resolve();
 
-function update(key, change) {
+function update(key, initial, change) {
   lastUpdate = lastUpdate.then(async () => {
     const stored = await chrome.storage.session.get(key);
-    await chrome.storage.session.set({ [key]: change(stored[key] ?? []) });
+    await chrome.storage.session.set({ [key]: change(stored[key] ?? initial) });
   }).catch(console.error);
   return lastUpdate;
 }
 
-// A new service worker has no helper, so a download that still looks active is dead.
-update("downloads", (downloads) => failActive(downloads, HELPER_STOPPED));
+const updateDownloads = (change) => update("downloads", [], change);
 
-// --- Streams seen in each tab ---
+// A new service worker has no helper, so a download that still looks active is dead.
+updateDownloads((downloads) => failActive(downloads, HELPER_STOPPED));
+
+// --- Streams seen in each page of a tab ---
 
 const tabKey = (tabId) => `streams:${tabId}`;
 
 chrome.webRequest.onSendHeaders.addListener(
-  ({ tabId, url, requestHeaders }) => {
+  async ({ tabId, url, requestHeaders, documentId, frameType }) => {
     if (tabId < 0) return;
+    const page = frameType === "outermost_frame"
+      ? documentId
+      : (await chrome.webNavigation.getFrame({ tabId, frameId: 0 }))?.documentId;
+    if (!page) return; // the tab closed
     const headers = Object.fromEntries(
       requestHeaders.filter((h) => SENT_HEADERS.includes(h.name.toLowerCase())).map((h) => [h.name, h.value]),
     );
-    update(tabKey(tabId), (streams) => {
-      const others = streams.filter((s) => streamKey(s.url) !== streamKey(url));
-      return [...others, { url, headers }].slice(-STREAM_LIMIT);
-    });
+    update(tabKey(tabId), {}, (pages) => addStream(pages, page, { url, headers }));
   },
   { urls: STREAM_URLS },
   ["requestHeaders", "extraHeaders"],
-);
-
-chrome.webRequest.onBeforeRequest.addListener(
-  ({ tabId }) => { update(tabKey(tabId), () => []); },
-  { urls: ["<all_urls>"], types: ["main_frame"] },
 );
 
 chrome.tabs.onRemoved.addListener((tabId) => chrome.storage.session.remove(tabKey(tabId)));
@@ -54,9 +51,17 @@ chrome.tabs.onRemoved.addListener((tabId) => chrome.storage.session.remove(tabKe
 async function cookiesFor(url, tabId) {
   const stores = await chrome.cookies.getAllCookieStores();
   const storeId = stores.find((s) => s.tabIds.includes(tabId))?.id;
-  const sent = await chrome.cookies.getAll({ url, storeId });
+  // Some sites store cookies that are only valid under the page's own site. Chrome lists them apart.
+  // Pages without a site of their own, such as sandboxed ones, have none and Chrome throws.
+  const partitionKey = await chrome.cookies.getPartitionKey({ tabId, frameId: 0 })
+    .then((result) => result.partitionKey, () => undefined);
+  const find = async (filter) => (await Promise.all([
+    chrome.cookies.getAll({ ...filter, storeId }),
+    chrome.cookies.getAll({ ...filter, storeId, partitionKey }),
+  ])).flat();
+  const sent = await find({ url });
   const domains = [...new Set(sent.map((c) => c.domain.replace(/^\./, "")))];
-  const site = await Promise.all(domains.map((domain) => chrome.cookies.getAll({ domain, storeId })));
+  const site = await Promise.all(domains.map((domain) => find({ domain })));
   const unique = new Map([...sent, ...site.flat()].map((c) => [`${c.domain}|${c.path}|${c.name}`, c]));
   return [...unique.values()];
 }
@@ -80,7 +85,7 @@ function onHelperGone() {
   const error = chrome.runtime.lastError?.message ?? HELPER_STOPPED;
   helper = null;
   running.clear();
-  update("downloads", (downloads) => failActive(downloads, HELPER_STOPPED));
+  updateDownloads((downloads) => failActive(downloads, HELPER_STOPPED));
   popup?.postMessage({ type: "helperGone", error });
 }
 
@@ -93,7 +98,7 @@ function stopHelperIfIdle() {
 function onHelperMessage(message) {
   if (message.type === "download") {
     const { download } = message;
-    update("downloads", (downloads) => upsert(downloads, download));
+    updateDownloads((downloads) => upsert(downloads, download));
     if (!isActive(download)) {
       if (!popup) notify(download);
       running.delete(download.id);
@@ -121,7 +126,12 @@ function notify({ state, title, files, error }) {
 async function start({ url, format, all, headers, tabId }) {
   const id = crypto.randomUUID();
   running.add(id);
-  send({ type: "start", id, url, format, all, headers, cookies: await cookiesFor(url, tabId) });
+  try {
+    send({ type: "start", id, url, format, all, headers, cookies: await cookiesFor(url, tabId) });
+  } catch (error) {
+    running.delete(id);
+    popup?.postMessage({ type: "rejected", id, reason: `The download could not start: ${error.message}` });
+  }
 }
 
 chrome.runtime.onConnect.addListener((port) => {

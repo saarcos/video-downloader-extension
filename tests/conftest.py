@@ -21,10 +21,19 @@ class Site(SimpleHTTPRequestHandler):
         super().__init__(*args, **kwargs)
 
     def do_GET(self):
+        self.state.requests.append(self.path)
+        if self.path == "/file":
+            self.send_response(200)
+            self.send_header("Content-Disposition", "attachment; filename=file.bin")
+            self.send_header("Content-Length", "3")
+            self.end_headers()
+            self.wfile.write(b"abc")
+            return
         if self.path in PLAYERS:
             self.send_response(200)
             self.send_header("Content-Type", "text/html")
             self.send_header("Set-Cookie", "session=letmein; Path=/; HttpOnly")
+            self.send_header("Set-Cookie", "embedded=partitioned-value; Path=/; Secure; SameSite=None; Partitioned")
             self.end_headers()
             self.wfile.write(PLAYERS[self.path].encode())
             return
@@ -55,18 +64,30 @@ def media(tmp_path_factory):
     subprocess.run(
         ["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc=d=2:s=160x120", "-f", "lavfi", "-i", "sine=d=2",
          "-c:v", "libx264", "-c:a", "aac", "clip.mp4"], cwd=root, check=True)
+    for episode, seconds in (("ep1", 2), ("ep2", 5)):
+        (root / episode).mkdir()
+        subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", f"testsrc=d={seconds}:s=160x120", "-f", "lavfi", "-i",
+                        f"sine=d={seconds}", "-c:v", "libx264", "-c:a", "aac", "video.mp4"], cwd=root / episode, check=True)
+    subprocess.run(["ffmpeg", "-v", "error", "-stream_loop", "899", "-i", "clip.mp4", "-vn", "-c:a", "copy", "long.mp4"],
+                   cwd=root, check=True)
     return root
 
 
 @pytest.fixture
 def site(media):
-    state = SimpleNamespace(segment_delay=0)
+    state = SimpleNamespace(segment_delay=0, requests=[])
     server = ThreadingHTTPServer(("127.0.0.1", 0), partial(Site, directory=media, state=state))
     server.daemon_threads = True
     threading.Thread(target=server.serve_forever, daemon=True).start()
     state.url = f"http://127.0.0.1:{server.server_port}"
     yield state
     server.shutdown()
+
+
+def seconds_in(path):
+    output = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", path],
+                            capture_output=True, text=True, check=True).stdout
+    return float(output)
 
 
 def streams_in(path):

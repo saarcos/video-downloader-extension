@@ -4,7 +4,7 @@ A Chrome extension that downloads the video you are watching, as video or MP3. I
 
 You do not copy links or cookies. The extension reads the link of the tab and your session on that site when you press the button.
 
-Windows and Chrome only.
+It needs Windows and Chrome 132 or later.
 
 ## Install
 
@@ -13,7 +13,7 @@ You need Python 3.11 or later. In a terminal, from the project folder:
 ```
 winget install Gyan.FFmpeg DenoLand.Deno
 python -m pip install -U -r requirements.txt
-install.bat
+.\install.bat
 ```
 
 FFmpeg converts and merges files. YouTube needs Deno.
@@ -35,7 +35,7 @@ Files go to `downloads/` and `downloads/mp3/`. Set the `VIDEO_DOWNLOADER_DIR` en
 
 One click downloads one video. Tick **Download every video in this post or list** for galleries and playlists.
 
-Closing Chrome cancels the active downloads.
+Closing Chrome cancels the active downloads. Pressing the button again resumes them. Unfinished files stay in a `.partial` folder for up to 7 days.
 
 ## How it works
 
@@ -52,7 +52,7 @@ Cookies give access to your accounts, so:
 - The extension reads them only when you press a button, and only those of the site you download from.
 - The helper writes them to a temporary file for yt-dlp and deletes it when the download ends. If the computer crashes, the next start deletes it.
 - On YouTube, the first try does not use your session. It is used only if that try fails, because YouTube can limit accounts that download.
-- `.gitignore` excludes cookie files, and git hooks block any commit or push that contains one. Turn the hooks on in each clone with `git config core.hooksPath .githooks`.
+- `.gitignore` excludes cookie files, and git hooks look for cookies in every file and commit message, and block the commit or push. They also search for the exact values in your local cookie files. Turn the hooks on in each clone with `git config core.hooksPath .githooks`.
 
 Chrome warns that the extension can read data on all websites. It needs that to find streams and read the session on any site.
 

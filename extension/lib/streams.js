@@ -1,3 +1,16 @@
+const PAGE_LIMIT = 10;
+const STREAM_LIMIT = 30;
+
+/**
+ * Adds a stream to the pages of a tab, stored as { pageId: streams }.
+ * Older pages are kept because the user can go back to them.
+ */
+export function addStream(pages, page, stream) {
+  const others = (pages[page] ?? []).filter((s) => streamKey(s.url) !== streamKey(stream.url));
+  const otherPages = Object.entries(pages).filter(([id]) => id !== page).slice(1 - PAGE_LIMIT);
+  return Object.fromEntries([...otherPages, [page, [...others, stream].slice(-STREAM_LIMIT)]]);
+}
+
 /** Identifies a stream while its signed query string changes. */
 export function streamKey(url) {
   const { origin, pathname } = new URL(url);

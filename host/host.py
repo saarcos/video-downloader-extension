@@ -11,11 +11,9 @@ import threading
 from pathlib import Path
 
 from downloads import Downloads, parse_request
+from sites import probe
 
 OUTPUT_DIR = Path(os.environ.get("VIDEO_DOWNLOADER_DIR") or Path(__file__).resolve().parents[1] / "downloads")
-
-# yt-dlp has entries for sites it refuses to download from, for example because of DRM
-REFUSED = ("DRM", "Piracy", "Liability")
 
 
 def read_message(stream):
@@ -37,21 +35,6 @@ def message_writer(stream):
             except OSError:
                 pass  # Chrome is gone. The main loop sees it too and shuts down.
     return send
-
-
-def probe(url):
-    """Which yt-dlp extractor handles this page and what it holds, without any network request."""
-    from yt_dlp.extractor import gen_extractor_classes
-    for extractor in gen_extractor_classes():
-        name = extractor.IE_NAME
-        if name == "generic" or not extractor.suitable(url):
-            continue
-        if name in REFUSED:
-            return {"extractor": None, "kind": "refused"}
-        # yt-dlp does not classify the YouTube feeds, such as the home page
-        is_list = extractor._RETURN_TYPE == "playlist" or (extractor._RETURN_TYPE is None and name.startswith("youtube:"))
-        return {"extractor": name, "kind": "list" if is_list else "video"}
-    return {"extractor": None, "kind": "unknown"}
 
 
 def main():
