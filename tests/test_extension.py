@@ -9,7 +9,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-from conftest import streams_in
+from conftest import height_of, streams_in
 from playwright.sync_api import sync_playwright
 
 ROOT = Path(__file__).parents[1]
@@ -61,7 +61,7 @@ def browser(tmp_path):
             page.bring_to_front()
             tab_id = worker.evaluate("async () => (await chrome.tabs.query({active: true}))[0].id")
             popup = context.new_page()
-            popup.set_viewport_size({"width": 340, "height": 560})
+            popup.set_viewport_size({"width": 360, "height": 560})
             popup.goto(f"chrome-extension://{install.extension_id()}/popup.html?tab={tab_id}")
             return popup
 
@@ -77,6 +77,13 @@ def play(browser, url):
     page.goto(url)
     page.wait_for_function("document.title === 'Playing'")
     return page
+
+
+def pick_frame(popup, title):
+    """Click the text of a quality, in its top right corner. The smaller qualities cover the center."""
+    frame = popup.get_by_title(title)
+    frame.wait_for()
+    frame.click(position={"x": frame.bounding_box()["width"] - 15, "y": 8})
 
 
 def screenshot(popup, name):
@@ -96,7 +103,7 @@ def finish(popup, count=1, timeout=60_000):
 @pytest.mark.parametrize("player", ["watch", "watch-open"])
 def test_downloads_the_stream_a_page_plays(helper_installed, browser, site, player):
     popup = browser.open_popup(play(browser, f"{site.url}/{player}"))
-    popup.locator("#stream-list").get_by_role("button", name="Video").first.click()
+    popup.locator("#stream-list").get_by_role("button", name="Download").first.click()
     [name] = finish(popup)
     screenshot(popup, f"stream-{player}")
     assert streams_in(browser.output / name) == {("h264", "video"), ("aac", "audio")}
@@ -107,8 +114,35 @@ def test_shows_a_master_playlist_once_with_its_resolution(helper_installed, brow
     popup = browser.open_popup(play(browser, f"{site.url}/watch-open"))
     popup.get_by_text("120p").wait_for()
     assert popup.locator("#stream-list .name").all_text_contents() == ["master.m3u8"]
-    popup.get_by_text("Choose what to download").wait_for()
-    assert not popup.locator("#page-actions").is_visible()
+    popup.get_by_text("Choose the quality").wait_for()
+    assert not popup.locator("#download").is_visible()
+
+
+def test_downloads_the_chosen_quality_and_remembers_it(helper_installed, browser, site):
+    page = browser.context.new_page()
+    page.goto(f"{site.url}/watch-qualities")
+    page.wait_for_function("document.title === 'Playing'")
+    popup = browser.open_popup(page)
+    for quality in ("Up to 720p", "Up to 360p"):
+        pick_frame(popup, quality)
+    screenshot(popup, "quality-video")
+    popup.locator("#stream-list").get_by_role("button", name="Download").click()
+    [name] = finish(popup)
+    assert height_of(browser.output / name) == 360
+
+    popup.get_by_text("Audio", exact=True).click()
+    popup.get_by_text("192", exact=True).click()
+    popup.locator("#download-list").get_by_text("Done, video, up to 360p").wait_for()
+    popup.close()
+
+    popup = browser.open_popup(page)
+    assert popup.get_by_role("radio", name="192 kbps").is_checked()
+    popup.locator("#stream-list").get_by_role("button", name="Download").click()
+    [audio, _] = finish(popup, count=2)
+    screenshot(popup, "quality-audio")
+    assert streams_in(browser.output / "mp3" / audio) == {("mp3", "audio")}
+    popup.get_by_text("Video", exact=True).click()
+    assert popup.get_by_role("radio", name="Up to 360p").is_checked()
 
 
 def test_forgets_the_streams_of_the_previous_page(helper_installed, browser, site):
@@ -117,7 +151,7 @@ def test_forgets_the_streams_of_the_previous_page(helper_installed, browser, sit
     popup = browser.open_popup(page)
     popup.get_by_text("No video recognized").wait_for()
     assert popup.locator("#stream-list li").count() == 0
-    assert popup.locator("#page-actions").is_visible()
+    assert popup.locator("#download").is_visible()
 
 
 def test_going_back_shows_the_streams_of_that_page(helper_installed, browser, site):
@@ -150,7 +184,7 @@ def test_sends_every_cookie_of_the_site_and_none_of_the_others(browser, site):
     browser.context.add_cookies([{"name": "bank", "value": "private", "url": "https://bank.example"}])
     popup = browser.open_popup(page)
     popup.locator("#streams-summary").click()  # the simulated helper does not say that the site is unsupported
-    popup.locator("#stream-list").get_by_role("button", name="Video").first.click()
+    popup.locator("#stream-list").get_by_role("button", name="Download").first.click()
     popup.wait_for_timeout(500)
     [request] = browser.worker.evaluate("sent.filter((m) => m.type === 'start')")
     assert {c["name"]: c["value"] for c in request["cookies"]} == {
@@ -164,14 +198,14 @@ def test_downloads_from_a_sandboxed_page(helper_installed, browser, site):
         content_type="text/html", body="<title>Sandboxed</title>", headers={"Content-Security-Policy": "sandbox"}))
     page.goto(f"{site.url}/clip.mp4")
     popup = browser.open_popup(page)
-    popup.locator("#page-actions").get_by_role("button", name="Video").click()
+    popup.locator("#download").click()
     assert len(finish(popup, timeout=20_000)) == 1
 
 
 def test_closing_chrome_cancels_and_leaves_no_cookies(helper_installed, browser, site):
     site.segment_delay = 1
     popup = browser.open_popup(play(browser, f"{site.url}/watch"))
-    popup.locator("#stream-list").get_by_role("button", name="Video").first.click()
+    popup.locator("#stream-list").get_by_role("button", name="Download").first.click()
     popup.locator("[data-state=downloading]").wait_for(timeout=30_000)
     screenshot(popup, "downloading")
     assert len(browser.cookie_files()) == 1
@@ -199,10 +233,13 @@ def test_x_post_as_video_and_mp3(helper_installed, browser):
     page.route("**/*", lambda route: route.fulfill(content_type="text/html", body="<title>Captain America on X</title>"))
     page.goto("https://x.com/captainamerica/status/719944021058060289")
     popup = browser.open_popup(page)
-    popup.locator("#page-actions").get_by_role("button", name="Video").click()
+    popup.get_by_role("radio", name="Up to 360p").check(force=True)
+    popup.get_by_role("button", name="Download video, up to 360p").click()
     [video] = finish(popup)
-    popup.locator("#page-actions").get_by_role("button", name="MP3").click()
+    popup.get_by_role("radio", name="Audio").check(force=True)
+    popup.get_by_role("button", name="Download MP3").click()
     [mp3, _] = finish(popup, count=2)
     screenshot(popup, "x-live")
     assert ("h264", "video") in streams_in(browser.output / video)
+    assert height_of(browser.output / video) == 360
     assert streams_in(browser.output / "mp3" / mp3) == {("mp3", "audio")}

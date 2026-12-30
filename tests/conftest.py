@@ -12,7 +12,14 @@ PLAYER = """<!doctype html><title>Test player</title><script type="module">
   for (const name of ["master", "low"]) await (await fetch(`/%s/${name}.m3u8`)).text();
   document.title = "Playing";
 </script>"""
-PLAYERS = {"/watch": PLAYER % "hls", "/watch-open": PLAYER % "open"}
+PLAYERS = {"/watch": PLAYER % "hls", "/watch-open": PLAYER % "open",
+           "/watch-qualities": PLAYER.replace("low", "360") % "qualities"}
+QUALITIES = """#EXTM3U
+#EXT-X-STREAM-INF:BANDWIDTH=900000,RESOLUTION=1280x720,CODECS="avc1.64001f,mp4a.40.2"
+720.m3u8
+#EXT-X-STREAM-INF:BANDWIDTH=300000,RESOLUTION=640x360,CODECS="avc1.64001e,mp4a.40.2"
+360.m3u8
+"""
 
 
 class Site(SimpleHTTPRequestHandler):
@@ -64,6 +71,13 @@ def media(tmp_path_factory):
     subprocess.run(
         ["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc=d=2:s=160x120", "-f", "lavfi", "-i", "sine=d=2",
          "-c:v", "libx264", "-c:a", "aac", "clip.mp4"], cwd=root, check=True)
+    (root / "qualities").mkdir()
+    for height, size in ((360, "640x360"), (720, "1280x720")):
+        subprocess.run(
+            ["ffmpeg", "-v", "error", "-f", "lavfi", "-i", f"testsrc=d=2:s={size}:r=10", "-f", "lavfi", "-i", "sine=d=2",
+             "-c:v", "libx264", "-c:a", "aac", "-f", "hls", "-hls_list_size", "0", f"{height}.m3u8"],
+            cwd=root / "qualities", check=True)
+    (root / "qualities" / "master.m3u8").write_text(QUALITIES)
     for episode, seconds in (("ep1", 2), ("ep2", 5)):
         (root / episode).mkdir()
         subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", f"testsrc=d={seconds}:s=160x120", "-f", "lavfi", "-i",
@@ -88,6 +102,18 @@ def seconds_in(path):
     output = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", path],
                             capture_output=True, text=True, check=True).stdout
     return float(output)
+
+
+def height_of(path):
+    output = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v", "-show_entries", "stream=height",
+                             "-of", "csv=p=0", path], capture_output=True, text=True, check=True).stdout
+    return int(output.split()[0].strip(","))
+
+
+def kbps_of(path):
+    output = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=bit_rate", "-of", "csv=p=0", path],
+                            capture_output=True, text=True, check=True).stdout
+    return int(output) / 1000
 
 
 def streams_in(path):

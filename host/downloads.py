@@ -1,5 +1,6 @@
 """Runs yt-dlp and tracks the state of each download."""
 import hashlib
+import json
 import os
 import shutil
 import subprocess
@@ -14,7 +15,11 @@ from urllib.parse import urlparse
 from session import SessionFolder
 from sites import probe
 
-FORMATS = ("video", "mp3")
+# The formats the extension offers, each with its quality limits: height in pixels for video, kbps for mp3.
+# The other audio formats have none, because yt-dlp ignores the bitrate when it can copy the audio unchanged.
+FORMATS = json.loads((Path(__file__).parents[1] / "extension" / "formats.json").read_text(encoding="utf-8"))
+# Sites often have audio that already uses these codecs. Choosing it avoids a conversion that loses quality.
+SAME_CODEC = {"m4a": "aac", "opus": "opus"}
 FINAL_STATES = ("done", "failed", "cancelled")
 CONVERTERS = ("Merger", "ExtractAudio", "FixupM3u8")
 MARK = "@@"
@@ -26,13 +31,14 @@ class Request:
     id: str
     url: str
     format: str
+    quality: int | None = None  # None is the best available
     all_videos: bool = False
     headers: dict = field(default_factory=dict)
     cookies: tuple = ()
 
     @property
     def key(self):
-        return self.url, self.format, self.all_videos
+        return self.url, self.format, self.quality, self.all_videos
 
 
 def parse_request(message):
@@ -40,12 +46,16 @@ def parse_request(message):
     url = message.get("url")
     if not isinstance(url, str) or urlparse(url).scheme not in ("http", "https"):
         raise ValueError("Only http and https links can be downloaded.")
-    if message.get("format") not in FORMATS:
-        raise ValueError("The format must be video or mp3.")
+    format, quality = message.get("format"), message.get("quality")
+    if format not in FORMATS:
+        raise ValueError(f"The format must be one of: {', '.join(FORMATS)}.")
+    if quality is not None and quality not in FORMATS[format]:
+        raise ValueError(f"The quality {quality} is not available for {format}.")
     return Request(
         id=str(message["id"]),
         url=url,
-        format=message["format"],
+        format=format,
+        quality=quality,
         all_videos=bool(message.get("all")),
         headers={k: v for k, v in (message.get("headers") or {}).items() if "\n" not in v and "\r" not in v},
         cookies=tuple(message.get("cookies") or ()),
@@ -98,14 +108,15 @@ class Workspace:
     """
 
     def __init__(self, request, output_dir):
-        # Separate mp3 folder: a video downloaded earlier must not count as the source of an mp3,
-        # because yt-dlp deletes the source after converting.
-        self.folder = output_dir / "mp3" if request.format == "mp3" else output_dir
+        # One folder per audio format: a file downloaded earlier must not count as the source of another
+        # format, because yt-dlp deletes the source after converting.
+        self.folder = output_dir if request.format == "video" else output_dir / request.format
+        self._converted = f"*.{request.format}"
         self.partial = self.folder / ".partial" / short_hash(request.key)
 
     def open(self):
         self.partial.mkdir(parents=True, exist_ok=True)
-        for half_converted in self.partial.glob("*.mp3"):
+        for half_converted in self.partial.glob(self._converted):
             half_converted.unlink()
 
     def started(self):
@@ -126,25 +137,47 @@ class Workspace:
 def delete_old_partials(output_dir):
     """Forget interrupted downloads that nobody resumed."""
     oldest = time.time() - PARTIAL_DAYS * 24 * 3600
-    for folder in (output_dir, output_dir / "mp3"):
+    for folder in (output_dir, *(output_dir / name for name in FORMATS)):
         for partial in (folder / ".partial").glob("*"):
             if partial.stat().st_mtime < oldest:
                 shutil.rmtree(partial, ignore_errors=True)
 
 
+def quality_suffix(request):
+    """Two qualities of one video need two names, or yt-dlp takes the first file for the second."""
+    if request.quality is None:
+        return ""
+    return f" (max {request.quality}p)" if request.format == "video" else f" ({request.quality} kbps)"
+
+
 def file_name(request, workspace):
+    suffix = quality_suffix(request)
     if is_stream(request.url):
-        prefix = "audio" if request.format == "mp3" else "video"
-        return f"{prefix}_{workspace.started()}_{short_hash(request.url)[:4]}.%(ext)s"
+        prefix = "video" if request.format == "video" else "audio"
+        return f"{prefix}_{workspace.started()}_{short_hash(request.url)[:4]}{suffix}.%(ext)s"
     if probe(request.url)["extractor"]:
-        return "%(uploader,channel,extractor)s - %(title).60s [%(id)s].%(ext)s"
+        return f"%(uploader,channel,extractor)s - %(title).60s [%(id)s]{suffix}.%(ext)s"
     # On other sites the title and id can be just "video", so the link tells two videos apart.
-    return f"%(title).60s [{short_hash(request.url)[:8]}].%(ext)s"
+    return f"%(title).60s [{short_hash(request.url)[:8]}]{suffix}.%(ext)s"
 
 
 def literal_path(path):
     """yt-dlp expands %NAME% and $NAME in folder names. Doubling the sign keeps it as is."""
     return str(path).replace("%", "%%").replace("$", "$$")
+
+
+def format_options(request):
+    """What to download, and what to convert it to. `lang` goes first to keep the original language."""
+    if request.format == "video":
+        limit = ["-S", f"lang,res:{request.quality}"] if request.quality else []
+        return ["--merge-output-format", "mp4", *limit]
+    if request.format == "original":
+        return ["-x", "--audio-format", "best"]
+    quality = f"{request.quality}K" if request.quality else "0"
+    options = ["-x", "--audio-format", request.format, "--audio-quality", quality]
+    if request.format in SAME_CODEC:
+        options += ["-S", f"lang,acodec:{SAME_CODEC[request.format]}"]
+    return options
 
 
 def build_command(request, workspace, cookie_file=None):
@@ -162,10 +195,7 @@ def build_command(request, workspace, cookie_file=None):
         "-P", f"temp:{literal_path(workspace.partial)}",
         "-o", file_name(request, workspace),
     ]
-    if request.format == "mp3":
-        command += ["-x", "--audio-format", "mp3", "--audio-quality", "0"]
-    else:
-        command += ["--merge-output-format", "mp4"]
+    command += format_options(request)
     command += ["--yes-playlist"] if request.all_videos else ["--no-playlist", "--playlist-items", "1"]
     for name, value in request.headers.items():
         command += ["--add-headers", f"{name}:{value}"]
@@ -209,6 +239,7 @@ class Download:
     def snapshot(self):
         return {
             "id": self.request.id, "url": self.request.url, "format": self.request.format,
+            "quality": self.request.quality,
             "state": self.state, "title": self.title, "percent": self.percent,
             "error": self.error, "files": [Path(f).name for f in self.files],
         }

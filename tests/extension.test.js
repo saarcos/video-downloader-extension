@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { failActive, upsert } from "../extension/lib/downloads.js";
+import { describe, selected } from "../extension/lib/formats.js";
 import { addStream, readPlaylist, withoutVariants } from "../extension/lib/streams.js";
 
 const MASTER = `#EXTM3U
@@ -48,4 +49,21 @@ test("a tab remembers the streams of its latest pages only", () => {
   for (let i = 0; i < 30; i++) pages = addStream(pages, `page${i}`, { url: "https://cdn.test/a.m3u8" });
   assert.ok(pages.page29 && pages.page28);
   assert.ok(!pages.page0);
+});
+
+test("each format keeps its own quality", () => {
+  const limits = { video: 720, mp3: 192 };
+  assert.deepEqual(selected({ kind: "video", audio: "mp3", limits }), { format: "video", quality: 720 });
+  assert.deepEqual(selected({ kind: "audio", audio: "mp3", limits }), { format: "mp3", quality: 192 });
+  assert.deepEqual(selected({ kind: "audio", audio: "flac", limits }), { format: "flac", quality: null });
+});
+
+test("a saved choice that is no longer offered falls back to a valid one", () => {
+  assert.deepEqual(selected({ kind: "audio", audio: "gone", limits: { mp3: 999 } }), { format: "mp3", quality: null });
+});
+
+test("a choice is described with its limit", () => {
+  assert.equal(describe({ format: "video", quality: 720 }), "video, up to 720p");
+  assert.equal(describe({ format: "mp3", quality: null }), "MP3, best quality");
+  assert.equal(describe({ format: "flac", quality: null }), "FLAC");
 });

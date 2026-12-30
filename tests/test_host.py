@@ -10,7 +10,7 @@ import time
 from pathlib import Path
 
 import pytest
-from conftest import seconds_in, streams_in
+from conftest import height_of, kbps_of, seconds_in, streams_in
 
 HOST = Path(__file__).parents[1] / "host" / "host.py"
 FINAL = ("done", "failed", "cancelled")
@@ -73,6 +73,11 @@ def stream_request(site, **changes):
 @pytest.mark.parametrize("format, folder, streams", [
     ("video", ".", {("h264", "video"), ("aac", "audio")}),
     ("mp3", "mp3", {("mp3", "audio")}),
+    ("m4a", "m4a", {("aac", "audio")}),
+    ("opus", "opus", {("opus", "audio")}),
+    ("flac", "flac", {("flac", "audio")}),
+    ("wav", "wav", {("pcm_s16le", "audio")}),
+    ("original", "original", {("aac", "audio")}),
 ])
 def test_downloads_a_stream_that_needs_the_session(helper, site, format, folder, streams):
     helper.send(**stream_request(site, format=format))
@@ -80,6 +85,37 @@ def test_downloads_a_stream_that_needs_the_session(helper, site, format, folder,
     assert (result["state"], result["error"]) == ("done", None)
     assert streams_in(helper.output / folder / result["files"][0]) == streams
     assert helper.cookie_files() == []
+
+
+@pytest.mark.parametrize("quality, height", [(None, 720), (720, 720), (480, 360), (360, 360)])
+def test_downloads_the_best_video_within_the_limit(helper, site, quality, height):
+    helper.send(type="start", id="one", url=f"{site.url}/qualities/master.m3u8", format="video", quality=quality)
+    result = helper.result("one")
+    assert (result["error"], result["quality"]) == (None, quality)
+    assert height_of(helper.output / result["files"][0]) == height
+
+
+def test_mp3_has_the_chosen_bitrate(helper, site):
+    helper.send(type="start", id="one", url=f"{site.url}/ep2/video.mp4", format="mp3", quality=128)
+    [name] = helper.result("one")["files"]
+    assert kbps_of(helper.output / "mp3" / name) == pytest.approx(128, abs=5)
+
+
+def test_two_qualities_of_one_file_are_both_kept(helper, site):
+    names = set()
+    for quality in (320, 128):
+        helper.send(type="start", id=str(quality), url=f"{site.url}/clip.mp4", format="mp3", quality=quality)
+        names.update(helper.result(str(quality))["files"])
+    assert {p.name for p in (helper.output / "mp3").glob("*.mp3")} == names
+    assert len(names) == 2
+
+
+@pytest.mark.parametrize("choice", [
+    {"format": "exe"}, {"format": "video", "quality": 1081}, {"format": "video", "quality": "720,ext"},
+    {"format": "flac", "quality": 320}])
+def test_rejects_a_quality_that_is_not_offered(helper, site, choice):
+    helper.send(type="start", id="bad", url=f"{site.url}/clip.mp4", **choice)
+    assert helper.wait_for(lambda m: m["type"] == "rejected")["id"] == "bad"
 
 
 @pytest.mark.parametrize("missing", ["cookies", "headers"])

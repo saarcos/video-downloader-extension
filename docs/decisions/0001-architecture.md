@@ -34,7 +34,7 @@ tests/
 download.py  still works on its own
 ```
 
-1. The user presses Video or MP3.
+1. The user chooses a format and a quality, and presses Download.
 2. The extension reads the cookies of that site and sends them to the helper with the link.
 3. Chrome starts the helper and talks to it through native messaging, without opening a network port.
 4. The helper runs yt-dlp and reports the progress.
@@ -48,7 +48,7 @@ A local server that is always running. The user has to start it, and it needs pr
 
 ## Data
 
-- **Download.** Link, format (video or mp3) and state. Only the helper changes the state. The extension displays it.
+- **Download.** Link, format, quality limit and state. `extension/formats.json` lists the formats and limits, and both parts read it. Only the helper changes the state. The extension displays it.
 - **States.** `starting`, `downloading`, `converting`, and a final one, which is `done`, `failed` or `cancelled`.
 - **Detected stream.** A `.m3u8` or `.mpd` link seen in a tab, with the headers Chrome sent. It belongs to one page, and is deleted when the tab closes.
 
@@ -68,7 +68,8 @@ A local server that is always running. The user has to start it, and it needs pr
 2. **Cookies are read only when the button is pressed,** and only those of the site of the video.
 3. **YouTube is tried without cookies first.** If that fails, it retries with them. Downloading with an account can lead YouTube to limit it.
 4. **One click downloads one video.** A checkbox downloads every video of a post or list. Without this limit, a click on the YouTube home page would try to download every recommendation.
-5. **No DRM.** Netflix, Disney+ and similar sites are out of scope. yt-dlp does not support them.
+5. **The quality is a limit, not a list of what the video has.** yt-dlp takes the best quality within the limit, or the closest one above it if there is none. Listing the real qualities takes several seconds per page, and needs the cookies before the user presses the button.
+6. **No DRM.** Netflix, Disney+ and similar sites are out of scope. yt-dlp does not support them.
 
 ## Done means
 

@@ -1,4 +1,7 @@
 import { isActive } from "./lib/downloads.js";
+import {
+  AUDIO_FORMATS, DEFAULT_CHOICE, describe, formatName, MP3_LIMITS, selected, VIDEO_LIMITS,
+} from "./lib/formats.js";
 import { readPlaylist, withoutVariants } from "./lib/streams.js";
 
 const PLAYLIST_TIMEOUT_MS = 4000;
@@ -7,6 +10,14 @@ const HINTS = {
   list: ({ extractor }) => `This is a list (${extractor}). One click downloads its first video.`,
   refused: () => "yt-dlp does not support this site, for example because of DRM.",
   unknown: () => "No video recognized on this page. Open the video's own page, or play it and reopen this window.",
+};
+const AUDIO_NOTES = {
+  mp3: "Plays on every device.",
+  m4a: "Kept without conversion when the site already uses AAC.",
+  opus: "Small files. Kept without conversion when the site already uses Opus.",
+  flac: "Lossless format, so a larger file. It cannot sound better than the site's audio.",
+  wav: "Uncompressed, so a very large file. It cannot sound better than the site's audio.",
+  original: "The site's own audio, without conversion when possible.",
 };
 const STATE_LABELS = {
   starting: "Starting…",
@@ -36,17 +47,60 @@ async function currentTab() {
 const tab = await currentTab();
 const background = chrome.runtime.connect();
 
-function formatButtons(getRequest) {
-  return [["Video", "video"], ["MP3", "mp3"]].map(([label, format]) =>
-    element("button", {
-      textContent: label,
-      className: format === "video" ? "primary" : "",
-      onclick: () => {
-        $("notice").hidden = true;
-        background.postMessage({ type: "start", format, tabId: tab.id, ...getRequest() });
-      },
-    }));
+function startDownload(request) {
+  $("notice").hidden = true;
+  background.postMessage({ type: "start", tabId: tab.id, ...selected(choice), ...request });
 }
+
+// --- Format and quality. The last choice is remembered. ---
+
+let choice = { ...DEFAULT_CHOICE, ...(await chrome.storage.local.get("choice")).choice };
+
+function choose(change) {
+  choice = { ...choice, ...change };
+  chrome.storage.local.set({ choice });
+  showChoice();
+}
+
+function addRadios(group, options) {
+  $(group).append(...options.map(({ label, name = label, step = 0, checked, pick }) => {
+    const input = element("input", { type: "radio", name: group, ariaLabel: name, checked, onchange: pick });
+    const option = element("label", { title: name }, input, label);
+    option.style.setProperty("--step", step);
+    return option;
+  }));
+}
+
+function addLimits(group, format, limits, label, name) {
+  const current = choice.limits[format] ?? null;
+  addRadios(group, limits.map((limit, step) => ({
+    label: limit ? label(limit) : "Best",
+    name: limit ? name(limit) : "Best quality",
+    step,
+    checked: limit === current,
+    pick: () => choose({ limits: { ...choice.limits, [format]: limit } }),
+  })));
+}
+
+function showChoice() {
+  const { format } = selected(choice);
+  $("video-limits").hidden = format !== "video";
+  $("audio-options").hidden = format === "video";
+  $("mp3-limits").hidden = format !== "mp3";
+  $("audio-note").textContent = AUDIO_NOTES[format] ?? "";
+  $("download").textContent = `Download ${describe(selected(choice))}`;
+}
+
+addRadios("kinds", [["Video", "video"], ["Audio", "audio"]].map(([label, kind]) => (
+  { label, checked: choice.kind === kind, pick: () => choose({ kind }) })));
+addLimits("video-limits", "video", [null, ...VIDEO_LIMITS],
+  (height) => (height === 2160 ? "4K" : `${height}p`), (height) => `Up to ${height}p`);
+addRadios("audio-formats", AUDIO_FORMATS.map((audio) => (
+  { label: formatName(audio), checked: choice.audio === audio, pick: () => choose({ audio }) })));
+addLimits("mp3-limits", "mp3", [...MP3_LIMITS.toReversed(), null], String, (kbps) => `${kbps} kbps`);
+showChoice();
+
+// --- What this page offers ---
 
 let page = null;
 let streamCount = 0;
@@ -55,8 +109,9 @@ function showPage() {
   if (!page) return;
   const useStreams = !page.extractor && streamCount > 0;
   const canDownload = page.kind !== "refused" && !useStreams;
-  $("page-hint").textContent = useStreams ? "Choose what to download from this page:" : HINTS[page.kind](page);
+  $("page-hint").textContent = useStreams ? "Choose the quality, then one of the streams below." : HINTS[page.kind](page);
   $("page-options").hidden = !canDownload;
+  $("choice").hidden = !canDownload && streamCount === 0;
   if (useStreams) $("streams").open = true;
 }
 
@@ -86,8 +141,9 @@ async function showStreams() {
     const details = height ? `${hostname}, ${height}p` : hostname;
     return element("li", {},
       element("div", { className: "name", textContent: pathname.split("/").pop() }),
-      element("div", { className: "muted", textContent: details }),
-      element("div", { className: "actions" }, ...formatButtons(() => ({ url, headers }))));
+      element("div", { className: "row" },
+        element("span", { className: "muted", textContent: details }),
+        element("button", { textContent: "Download", onclick: () => startDownload({ url, headers }) })));
   }));
 }
 
@@ -96,7 +152,7 @@ function showDownloads(downloads) {
   $("download-list").replaceChildren(...downloads.map((d) => {
     const percent = d.state === "downloading" && d.percent !== null ? ` ${d.percent}%` : "";
     const status = element("div", { className: "row" },
-      element("span", { className: "muted", textContent: `${STATE_LABELS[d.state]}${percent}, ${d.format}` }));
+      element("span", { className: "muted", textContent: `${STATE_LABELS[d.state]}${percent}, ${describe(d)}` }));
     const item = element("li", {},
       element("div", { className: "name", textContent: d.files[0] ?? d.title ?? d.url }), status);
     item.dataset.state = d.state;
@@ -137,7 +193,7 @@ chrome.storage.onChanged.addListener((changes) => {
 
 $("open-folder").onclick = () => background.postMessage({ type: "openFolder" });
 $("page-title").textContent = tab.title;
-$("page-actions").append(...formatButtons(() => ({ url: tab.url, all: $("all").checked })));
+$("download").onclick = () => startDownload({ url: tab.url, all: $("all").checked });
 if (/^https?:/.test(tab.url)) {
   background.postMessage({ type: "probe", url: tab.url });
   showStreams();

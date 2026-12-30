@@ -7,19 +7,31 @@
 </head>
 <body>
   <section id="setup" hidden>
+    <img src="icons/logo.svg" alt="" width="48" height="48">
     <h1>The helper is not running</h1>
     <p>Run <code>install.bat</code> in the project folder, then reopen this window.</p>
     <p class="muted" id="setup-error"></p>
   </section>
 
   <main id="main">
-    <section id="page">
+    <header>
       <h1 id="page-title"></h1>
       <p class="muted" id="page-hint">Checking this page…</p>
-      <div class="options" id="page-options" hidden>
-        <div class="actions" id="page-actions"></div>
-        <label><input type="checkbox" id="all"> Download every video in this post or list</label>
+    </header>
+
+    <form id="choice" hidden>
+      <fieldset class="tabs" id="kinds"><legend>Type</legend></fieldset>
+      <fieldset class="frames" id="video-limits"><legend>Video quality</legend></fieldset>
+      <div id="audio-options">
+        <fieldset class="chips" id="audio-formats"><legend>Audio format</legend></fieldset>
+        <fieldset class="levels" id="mp3-limits"><legend>MP3 bitrate</legend></fieldset>
+        <p class="muted" id="audio-note"></p>
       </div>
+    </form>
+
+    <section id="page-options" hidden>
+      <button class="primary" id="download"></button>
+      <label class="check"><input type="checkbox" id="all"> Download every video in this post or list</label>
     </section>
 
     <details id="streams" hidden>

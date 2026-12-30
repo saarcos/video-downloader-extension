@@ -1,6 +1,8 @@
+<img src="extension/icons/logo.svg" alt="" width="72">
+
 # Video downloader
 
-A Chrome extension that downloads the video you are watching, as video or MP3. It uses [yt-dlp](https://github.com/yt-dlp/yt-dlp), so it works on the sites yt-dlp supports, and on pages that play a `.m3u8` or `.mpd` stream without DRM.
+A Chrome extension that downloads the video you are watching, as video or audio, in the quality you choose. It uses [yt-dlp](https://github.com/yt-dlp/yt-dlp), so it works on the sites yt-dlp supports, and on pages that play a `.m3u8` or `.mpd` stream without DRM.
 
 You do not copy links or cookies. The extension reads the link of the tab and your session on that site when you press the button.
 
@@ -8,30 +10,75 @@ It needs Windows and Chrome 132 or later.
 
 ## Install
 
-You need Python 3.11 or later. In a terminal, from the project folder:
+There are two parts: a Python program that downloads the videos, called the helper, and the extension that tells it what to download.
 
+### 1. Install the programs it needs
+
+Open PowerShell and run:
+
+```powershell
+winget install Python.Python.3.13
+winget install Gyan.FFmpeg
+winget install DenoLand.Deno
 ```
-winget install Gyan.FFmpeg DenoLand.Deno
+
+| Program | What it does |
+| --- | --- |
+| Python 3.11 or later | Runs the helper and yt-dlp |
+| FFmpeg | Joins video and sound, and converts audio |
+| Deno | YouTube needs it |
+
+Close PowerShell and open it again, so that it finds the new programs. Check them:
+
+```powershell
+python --version
+ffmpeg -version
+deno --version
+```
+
+If `python` opens the Microsoft Store, turn off `python.exe` in **Settings > Apps > Advanced app settings > App execution aliases**.
+
+### 2. Install the helper
+
+In PowerShell, go to the project folder and run:
+
+```powershell
 python -m pip install -U -r requirements.txt
 .\install.bat
 ```
 
-FFmpeg converts and merges files. YouTube needs Deno.
+The first command installs yt-dlp. The second tells Chrome where the helper is, and warns you if a program is missing. You do not have to start the helper: Chrome does it.
 
-Then load the extension:
+### 3. Load the extension
 
 1. Open `chrome://extensions`.
 2. Turn on **Developer mode**.
 3. Press **Load unpacked** and choose the `extension` folder.
 
-If you move the project folder, run `install.bat` again and load the extension from its new place.
+### Update, move or remove
+
+- **Update yt-dlp.** Run `python -m pip install -U -r requirements.txt`. Do this when a site stops working.
+- **Update the project.** Press the reload button of the extension in `chrome://extensions`.
+- **Move the folder.** Run `install.bat` again and load the extension from its new place.
+- **Remove.** Run `.\install.bat --uninstall`, then remove the extension from `chrome://extensions`.
 
 ## Use
 
 1. Open the page of the video, such as an X post. On other sites, play the video first.
-2. Press the extension icon, then **Video** or **MP3**.
+2. Press the extension icon.
+3. Choose **Video** or **Audio** and the quality, then press **Download**. The extension remembers your choice.
 
-Files go to `downloads/` and `downloads/mp3/`. Set the `VIDEO_DOWNLOADER_DIR` environment variable to use another folder.
+| Type | Choices |
+| --- | --- |
+| Video (MP4) | Best, or up to 4K, 1440p, 1080p, 720p, 480p or 360p |
+| MP3 | Best, 320, 256, 192 or 128 kbps |
+| M4A, Opus | Kept without conversion when the site already uses that codec |
+| FLAC, WAV | Larger files. They cannot sound better than the site's audio |
+| Original | The site's own audio, without conversion when possible |
+
+The video quality is a limit. If the video does not have 1080p, you get the best one below it. If every quality is above the limit, you get the closest one.
+
+Videos go to `downloads/`, and each audio format to its own folder, such as `downloads/mp3/`. Set the `VIDEO_DOWNLOADER_DIR` environment variable to use another folder.
 
 One click downloads one video. Tick **Download every video in this post or list** for galleries and playlists.
 
@@ -39,8 +86,29 @@ Closing Chrome cancels the active downloads. Pressing the button again resumes t
 
 ## How it works
 
-```
-extension/  →  native messaging  →  host/host.py  →  yt-dlp  →  downloads/
+```mermaid
+sequenceDiagram
+    actor You
+    participant E as Extension<br>(Chrome)
+    participant H as Helper<br>(host/host.py)
+    participant Y as yt-dlp and FFmpeg
+    participant S as Video site
+
+    You->>E: Open the extension on a video page
+    E->>H: Start it and ask: is this site supported?
+    H-->>E: Yes, no, or it is a list
+    You->>E: Choose the quality and press Download
+    E->>E: Read the cookies of that site
+    E->>H: Link, format, quality and cookies
+    H->>Y: Run yt-dlp with those options
+    Y->>S: Ask for the video
+    S-->>Y: Video and sound
+    Y-->>H: Progress
+    H-->>E: Progress
+    Y->>Y: Join or convert the file
+    Y-->>H: File saved in downloads/
+    H->>H: Delete the temporary cookies
+    H-->>E: Done
 ```
 
 An extension cannot run programs. Chrome starts a small Python helper and exchanges messages with it, without opening a network port. [The decision record](docs/decisions/0001-architecture.md) explains the alternatives.
