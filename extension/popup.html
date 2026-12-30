@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Video Downloader</title>
+  <link rel="stylesheet" href="popup.css">
+</head>
+<body>
+  <section id="setup" hidden>
+    <h1>The helper is not running</h1>
+    <p>Run <code>install.bat</code> in the project folder, then reopen this window.</p>
+    <p class="muted" id="setup-error"></p>
+  </section>
+
+  <main id="main">
+    <section id="page">
+      <h1 id="page-title"></h1>
+      <p class="muted" id="page-hint">Checking this page…</p>
+      <div class="actions" id="page-actions"></div>
+      <label><input type="checkbox" id="all"> Download every video in this post or list</label>
+    </section>
+
+    <details id="streams" hidden>
+      <summary id="streams-summary"></summary>
+      <ul id="stream-list"></ul>
+    </details>
+
+    <p class="error" id="notice" role="alert" hidden></p>
+
+    <section id="downloads" hidden>
+      <h2>Downloads</h2>
+      <ul id="download-list"></ul>
+    </section>
+
+    <button class="link" id="open-folder">Open downloads folder</button>
+  </main>
+  <script type="module" src="popup.js"></script>
+</body>
+</html>

@@ -1,0 +1,172 @@
+"""Talks to host.py the way Chrome does: messages over stdin and stdout, with the real yt-dlp."""
+import json
+import os
+import queue
+import struct
+import subprocess
+import sys
+import threading
+import time
+from pathlib import Path
+
+import pytest
+from conftest import streams_in
+
+HOST = Path(__file__).parents[1] / "host" / "host.py"
+FINAL = ("done", "failed", "cancelled")
+
+
+class Helper:
+    def __init__(self, folder):
+        self.output = folder / "out"
+        self.temp = folder / "temp"
+        self.temp.mkdir(exist_ok=True)
+        env = {**os.environ, "VIDEO_DOWNLOADER_DIR": str(self.output), "TEMP": str(self.temp), "TMP": str(self.temp)}
+        self.process = subprocess.Popen([sys.executable, HOST], stdin=subprocess.PIPE, stdout=subprocess.PIPE, env=env)
+        self.messages = queue.Queue()
+        threading.Thread(target=self._read, daemon=True).start()
+
+    def _read(self):
+        while header := self.process.stdout.read(4):
+            self.messages.put(json.loads(self.process.stdout.read(struct.unpack("=I", header)[0])))
+
+    def send(self, **message):
+        data = json.dumps(message).encode()
+        self.process.stdin.write(struct.pack("=I", len(data)) + data)
+        self.process.stdin.flush()
+
+    def wait_for(self, condition, timeout=40):
+        deadline = time.monotonic() + timeout
+        while True:
+            message = self.messages.get(timeout=max(0.1, deadline - time.monotonic()))
+            if condition(message):
+                return message
+
+    def result(self, download_id):
+        return self.wait_for(lambda m: m.get("download", {}).get("id") == download_id
+                             and m["download"]["state"] in FINAL)["download"]
+
+    def cookie_files(self):
+        return list(self.temp.rglob("cookies*"))
+
+    def close(self):
+        self.process.stdin.close()
+        self.process.wait(20)
+
+
+@pytest.fixture
+def helper(tmp_path):
+    helper = Helper(tmp_path)
+    yield helper
+    if helper.process.poll() is None:
+        helper.close()
+
+
+def stream_request(site, **changes):
+    return {"type": "start", "id": "one", "url": f"{site.url}/hls/master.m3u8", "format": "video",
+            "headers": {"Referer": f"{site.url}/watch"},
+            "cookies": [{"domain": "127.0.0.1", "hostOnly": True, "path": "/", "name": "session", "value": "letmein"}],
+            **changes}
+
+
+@pytest.mark.parametrize("format, folder, streams", [
+    ("video", ".", {("h264", "video"), ("aac", "audio")}),
+    ("mp3", "mp3", {("mp3", "audio")}),
+])
+def test_downloads_a_stream_that_needs_the_session(helper, site, format, folder, streams):
+    helper.send(**stream_request(site, format=format))
+    result = helper.result("one")
+    assert (result["state"], result["error"]) == ("done", None)
+    assert streams_in(helper.output / folder / result["files"][0]) == streams
+    assert helper.cookie_files() == []
+
+
+@pytest.mark.parametrize("missing", ["cookies", "headers"])
+def test_reports_the_error_when_the_site_refuses(helper, site, missing):
+    helper.send(**stream_request(site, **{missing: None}))
+    result = helper.result("one")
+    assert result["state"] == "failed"
+    assert "403" in result["error"]
+
+
+def test_mp3_keeps_a_video_downloaded_before(helper, site):
+    helper.send(type="start", id="v", url=f"{site.url}/clip.mp4", format="video")
+    video = helper.output / helper.result("v")["files"][0]
+    helper.send(type="start", id="a", url=f"{site.url}/clip.mp4", format="mp3")
+    assert helper.result("a")["state"] == "done"
+    assert video.exists()
+
+
+def test_downloading_again_is_done_too(helper, site):
+    for download_id in ("first", "second"):
+        helper.send(type="start", id=download_id, url=f"{site.url}/clip.mp4", format="mp3")
+        result = helper.result(download_id)
+        assert (result["state"], len(result["files"])) == ("done", 1)
+
+
+def test_cancel_stops_a_running_download(helper, site):
+    site.segment_delay = 1
+    helper.send(**stream_request(site))
+    helper.wait_for(lambda m: m.get("download", {}).get("state") == "downloading")
+    helper.send(type="cancel", id="one")
+    assert helper.result("one")["state"] == "cancelled"
+    assert helper.cookie_files() == []
+
+
+def test_a_second_click_does_not_download_twice(helper, site):
+    site.segment_delay = 0.3
+    helper.send(**stream_request(site))
+    helper.send(**stream_request(site, id="two"))
+    assert helper.wait_for(lambda m: m["type"] == "rejected")["id"] == "two"
+    assert helper.result("one")["state"] == "done"
+
+
+def test_closing_chrome_cancels_and_deletes_the_cookies(helper, site):
+    site.segment_delay = 1
+    helper.send(**stream_request(site))
+    helper.wait_for(lambda m: m.get("download", {}).get("state") == "downloading")
+    assert helper.cookie_files()
+    helper.close()
+    assert [p for p in helper.temp.rglob("*") if p.is_file()] == []
+
+
+def test_the_next_start_deletes_cookies_left_by_a_crash(tmp_path, site):
+    crashed = Helper(tmp_path)
+    site.segment_delay = 1
+    crashed.send(**stream_request(site))
+    crashed.wait_for(lambda m: m.get("download", {}).get("state") == "downloading")
+    subprocess.run(["taskkill", "/T", "/F", "/PID", str(crashed.process.pid)], capture_output=True, check=True)
+    assert crashed.cookie_files()
+    crashed.process.wait(10)
+
+    running = Helper(tmp_path)
+    running.send(**stream_request(site, id="alive"))
+    running.wait_for(lambda m: m.get("download", {}).get("state") == "downloading")
+    assert len(running.cookie_files()) == 1
+
+    # A third helper, as in a second Chrome profile, must respect the one that is running.
+    third = Helper(tmp_path)
+    third.send(type="probe", url="https://example.com")
+    third.wait_for(lambda m: m["type"] == "probe")
+    assert len(running.cookie_files()) == 1
+    third.close()
+    running.close()
+
+
+@pytest.mark.parametrize("url", ["file:///C:/Windows/win.ini", "--exec=calc", "javascript:alert(1)"])
+def test_rejects_links_that_are_not_web_pages(helper, url):
+    helper.send(type="start", id="bad", url=url, format="video")
+    assert helper.wait_for(lambda m: m["type"] == "rejected")["id"] == "bad"
+
+
+@pytest.mark.parametrize("url, extractor, kind", [
+    ("https://x.com/someone/status/1732824684683784516", "twitter", "video"),
+    ("https://www.youtube.com/watch?v=dQw4w9WgXcQ", "youtube", "video"),
+    ("https://www.youtube.com/", "youtube:recommended", "list"),
+    ("https://x.com/home", None, "unknown"),
+    ("https://www.disneyplus.com/video/abc", None, "refused"),
+])
+def test_probe_says_who_handles_a_page(helper, url, extractor, kind):
+    helper.send(type="probe", url=url)
+    message = helper.wait_for(lambda m: m["type"] == "probe")
+    assert (message["extractor"], message["kind"]) == (extractor, kind)

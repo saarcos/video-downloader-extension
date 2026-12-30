@@ -1,0 +1,289 @@
+"""Runs yt-dlp and tracks the state of each download."""
+import os
+import subprocess
+import sys
+import tempfile
+import threading
+from dataclasses import dataclass, field
+from datetime import datetime
+from pathlib import Path
+from urllib.parse import urlparse
+
+FORMATS = ("video", "mp3")
+FINAL_STATES = ("done", "failed", "cancelled")
+CONVERTERS = ("Merger", "ExtractAudio", "FixupM3u8")
+MARK = "@@"
+TEMP_ROOT = Path(tempfile.gettempdir()) / "video-downloader-helper"
+
+
+@dataclass(frozen=True)
+class Request:
+    id: str
+    url: str
+    format: str
+    all_videos: bool = False
+    headers: dict = field(default_factory=dict)
+    cookies: tuple = ()
+
+    @property
+    def key(self):
+        return self.url, self.format, self.all_videos
+
+
+def parse_request(message):
+    """Turn a message from the extension into a Request, or raise ValueError."""
+    url = message.get("url")
+    if not isinstance(url, str) or urlparse(url).scheme not in ("http", "https"):
+        raise ValueError("Only http and https links can be downloaded.")
+    if message.get("format") not in FORMATS:
+        raise ValueError("The format must be video or mp3.")
+    return Request(
+        id=str(message["id"]),
+        url=url,
+        format=message["format"],
+        all_videos=bool(message.get("all")),
+        headers={k: v for k, v in (message.get("headers") or {}).items() if "\n" not in v and "\r" not in v},
+        cookies=tuple(message.get("cookies") or ()),
+    )
+
+
+def is_stream(url):
+    return urlparse(url).path.lower().endswith((".m3u8", ".mpd"))
+
+
+def is_youtube(url):
+    host = urlparse(url).hostname or ""
+    return host == "youtu.be" or host == "youtube.com" or host.endswith(".youtube.com")
+
+
+def cookie_attempts(request):
+    """The cookies to use on each try, in order."""
+    if request.cookies and is_youtube(request.url):
+        # YouTube can limit accounts that download, so the session is the last resort.
+        return [(), request.cookies]
+    return [request.cookies]
+
+
+def netscape_cookies(cookies):
+    lines = ["# Netscape HTTP Cookie File"]
+    for c in cookies:
+        fields = (
+            c["domain"],
+            "FALSE" if c.get("hostOnly") else "TRUE",
+            c["path"],
+            "TRUE" if c.get("secure") else "FALSE",
+            str(int(c.get("expirationDate") or 0)),
+            c["name"],
+            c["value"],
+        )
+        if not any(ch in f for f in fields for ch in "\t\r\n"):
+            lines.append("\t".join(fields))
+    return "\n".join(lines) + "\n"
+
+
+def build_command(request, output_dir, cookie_file=None):
+    # Separate mp3 folder: yt-dlp deletes the source file after converting. In the same
+    # folder that could be a video downloaded earlier.
+    folder = output_dir / "mp3" if request.format == "mp3" else output_dir
+    if is_stream(request.url):
+        prefix = "audio" if request.format == "mp3" else "video"
+        name = f"{prefix}_{datetime.now():%Y%m%d_%H%M%S}_{request.id[:4]}.%(ext)s"
+    else:
+        name = "%(uploader,channel,extractor)s - %(title).60s [%(id)s].%(ext)s"
+
+    command = [
+        sys.executable, "-m", "yt_dlp", "--ignore-config", "--encoding", "utf-8", "--color", "never",
+        "--newline", "--progress",
+        "--progress-template",
+        f"download:{MARK}progress %(progress.fragment_index)s %(progress.fragment_count)s "
+        "%(progress.downloaded_bytes)s %(progress.total_bytes,progress.total_bytes_estimate)s",
+        "--progress-template", f"postprocess:{MARK}post %(progress.postprocessor)s",
+        "--print", f"before_dl:{MARK}title %(title)s",
+        "--print", f"after_move:{MARK}file %(filepath)s",
+        "-o", str(folder).replace("%", "%%") + "/" + name,
+    ]
+    if request.format == "mp3":
+        command += ["-x", "--audio-format", "mp3", "--audio-quality", "0"]
+    else:
+        command += ["--merge-output-format", "mp4"]
+    command += ["--yes-playlist"] if request.all_videos else ["--no-playlist", "--playlist-items", "1"]
+    for name, value in request.headers.items():
+        command += ["--add-headers", f"{name}:{value}"]
+    if cookie_file:
+        command += ["--cookies", str(cookie_file)]
+    return command + ["--", request.url]
+
+
+def parse_percent(fields):
+    """Percent from 'fragment_index fragment_count downloaded total', where any can be NA."""
+    numbers = [float(f) if f.replace(".", "", 1).isdigit() else None for f in fields.split()]
+    for done, total in (numbers[0:2], numbers[2:4]):
+        if done is not None and total:
+            return min(100, int(done * 100 / total))
+    return None
+
+
+class SessionFolder:
+    """Temporary folder for cookie files, deleted on close or by the next start after a crash."""
+
+    def __init__(self, root=TEMP_ROOT):
+        root.mkdir(parents=True, exist_ok=True)
+        for old in root.iterdir():
+            self._remove(old)
+        self.path = Path(tempfile.mkdtemp(dir=root))
+        # Windows refuses to delete an open file, which is how other helpers know this folder is in use.
+        self._lock = open(self.path / "in-use.lock", "w")
+
+    @staticmethod
+    def _remove(folder):
+        try:
+            (folder / "in-use.lock").unlink(missing_ok=True)
+            for file in folder.iterdir():
+                file.unlink()
+            folder.rmdir()
+        except OSError:
+            pass  # another running helper owns it
+
+    def close(self):
+        self._lock.close()
+        self._remove(self.path)
+
+
+class Download:
+    def __init__(self, request, output_dir, session_folder, emit):
+        self.request = request
+        self._output_dir = output_dir
+        self._cookie_file = session_folder / f"cookies-{threading.get_ident()}-{id(self)}.txt"
+        self._emit = emit
+        self._lock = threading.Lock()
+        self._process = None
+        self._cancelled = False
+        self.state = "starting"
+        self.title = None
+        self.percent = None
+        self.error = None
+        self.files = []
+
+    def snapshot(self):
+        return {
+            "id": self.request.id, "url": self.request.url, "format": self.request.format,
+            "state": self.state, "title": self.title, "percent": self.percent,
+            "error": self.error, "files": [Path(f).name for f in self.files],
+        }
+
+    def _set(self, **changes):
+        if any(getattr(self, name) != value for name, value in changes.items()):
+            for name, value in changes.items():
+                setattr(self, name, value)
+            self._emit(self)
+
+    def run(self):
+        self._emit(self)
+        error = None
+        try:
+            for cookies in cookie_attempts(self.request):
+                error = self._attempt(cookies)
+                if not error or self._cancelled:
+                    break
+        except OSError as e:
+            error = str(e)
+        if self._cancelled:
+            self._set(state="cancelled")
+        elif error:
+            self._set(state="failed", error=error)
+        else:
+            self._set(state="done", percent=100)
+
+    def cancel(self):
+        with self._lock:
+            self._cancelled = True
+            if self._process and self._process.poll() is None:
+                # /T also ends the ffmpeg that yt-dlp may have started
+                subprocess.run(["taskkill", "/T", "/F", "/PID", str(self._process.pid)],
+                               capture_output=True, creationflags=subprocess.CREATE_NO_WINDOW)
+
+    def _attempt(self, cookies):
+        """Run yt-dlp once. Returns an error message, or None if it worked."""
+        try:
+            if cookies:
+                self._cookie_file.write_text(netscape_cookies(cookies), encoding="utf-8")
+            command = build_command(self.request, self._output_dir, self._cookie_file if cookies else None)
+            with self._lock:
+                if self._cancelled:
+                    return None
+                self._process = subprocess.Popen(
+                    command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                    encoding="utf-8", errors="replace", cwd=Path(__file__).parent,
+                    env={**os.environ, "PYTHONUTF8": "1"}, creationflags=subprocess.CREATE_NO_WINDOW,
+                )
+            error = None
+            for line in self._process.stdout:
+                error = self._read_line(line.strip()) or error
+            if self._process.wait() != 0:
+                return error or "yt-dlp stopped without explaining why."
+            return None if self.files else "No video was found on this page."
+        finally:
+            self._cookie_file.unlink(missing_ok=True)
+
+    def _read_line(self, line):
+        """Update the state from a line of yt-dlp. Returns the message if it is an error."""
+        if line.startswith("ERROR:"):
+            return line.removeprefix("ERROR:").strip()[:500]
+        if not line.startswith(MARK):
+            return None
+        kind, _, value = line.removeprefix(MARK).partition(" ")
+        if kind == "title":
+            self._set(title=value)
+        elif kind == "progress":
+            self._set(state="downloading", percent=parse_percent(value))
+        elif kind == "post" and value in CONVERTERS:
+            self._set(state="converting", percent=None)
+        elif kind == "file":
+            self.files.append(value)
+        return None
+
+
+class Downloads:
+    """Every download of this helper. `emit` receives a snapshot after each change."""
+
+    def __init__(self, output_dir, emit):
+        self._output_dir = output_dir
+        self._emit = emit
+        self._session = SessionFolder()
+        self._running = {}
+        self._lock = threading.Lock()
+
+    def start(self, request):
+        """Start a download. Returns False if the same one is already running."""
+        with self._lock:
+            if any(d.request.key == request.key for d, _ in self._running.values()):
+                return False
+            download = Download(request, self._output_dir, self._session.path,
+                                lambda d: self._emit(d.snapshot()))
+            thread = threading.Thread(target=self._run, args=(download,))
+            self._running[request.id] = (download, thread)
+        thread.start()
+        return True
+
+    def _run(self, download):
+        try:
+            download.run()
+        finally:
+            with self._lock:
+                del self._running[download.request.id]
+
+    def cancel(self, download_id):
+        with self._lock:
+            download, _ = self._running.get(download_id, (None, None))
+        if download:
+            download.cancel()
+
+    def close(self):
+        """Cancel what is running, wait for it and delete the cookie folder."""
+        with self._lock:
+            running = list(self._running.values())
+        for download, _ in running:
+            download.cancel()
+        for _, thread in running:
+            thread.join()
+        self._session.close()

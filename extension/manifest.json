@@ -1,0 +1,32 @@
+{
+  "manifest_version": 3,
+  "name": "Video Downloader",
+  "version": "1.0.0",
+  "description": "Downloads the video you are watching with yt-dlp, using your own session.",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAllWcvAryep9ZQaJD8ajDfbO01Zt6MSXK6v0Vsd+Ofq6ielzkp1aaIP/JzPwmymallMsegBOs9Qt4rwefKJSbsZEd0DK1GDQOOADOycC84JbQmmsENFy12oFMDf+B4uF3L3BAzwPkrT12KbGDq0bAs7Sstiwt47JjJLb4AYGAC16z6Qsx/53mNyeACpNnycjbj6hzweBa99b4xFKKQE+LNMCB/Xwv8QUS93qdco32dw97IY3NWm3X+f+iwO9JYZpXYqzOMOzzN+Vct5CUgHg4MOGTBpABewikImQ4HaEH4xk9vf2x1Ov890YFHocgMbfrf4r3WRu6nv1u11Si1vqzvwIDAQAB",
+  "minimum_chrome_version": "116",
+  "permissions": [
+    "cookies",
+    "nativeMessaging",
+    "notifications",
+    "storage",
+    "tabs",
+    "webRequest"
+  ],
+  "host_permissions": [
+    "<all_urls>"
+  ],
+  "background": {
+    "service_worker": "background.js",
+    "type": "module"
+  },
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "Download this video"
+  },
+  "icons": {
+    "16": "icons/16.png",
+    "48": "icons/48.png",
+    "128": "icons/128.png"
+  }
+}

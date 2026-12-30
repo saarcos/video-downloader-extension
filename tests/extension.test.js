@@ -1,0 +1,38 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { failActive, upsert } from "../extension/lib/downloads.js";
+import { readPlaylist, withoutVariants } from "../extension/lib/streams.js";
+
+const MASTER = `#EXTM3U
+#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="a",URI="audio/en.m3u8"
+#EXT-X-STREAM-INF:BANDWIDTH=1,RESOLUTION=640x360
+low.m3u8?token=1
+#EXT-X-STREAM-INF:BANDWIDTH=2,RESOLUTION=1920x1080
+/other/high.m3u8`;
+
+test("a master playlist gives its links and its best resolution", () => {
+  assert.deepEqual(readPlaylist(MASTER, "https://cdn.test/v/master.m3u8"), {
+    links: ["https://cdn.test/v/audio/en.m3u8", "https://cdn.test/v/low.m3u8?token=1", "https://cdn.test/other/high.m3u8"],
+    height: 1080,
+  });
+});
+
+test("qualities of a master are hidden and unrelated streams are kept", () => {
+  const master = { url: "https://cdn.test/v/master.m3u8", links: ["https://cdn.test/v/low.m3u8?token=1"] };
+  const low = { url: "https://cdn.test/v/low.m3u8?token=2", links: [] };
+  const unrelated = { url: "https://cdn.test/w/low.m3u8", links: [] };
+  assert.deepEqual(withoutVariants([master, low, unrelated]), [master, unrelated]);
+});
+
+test("the history forgets old finished downloads but never an active one", () => {
+  let downloads = [{ id: "active", state: "downloading" }];
+  for (let i = 0; i < 30; i++) downloads = upsert(downloads, { id: `${i}`, state: "done" });
+  assert.equal(downloads[0].id, "29");
+  assert.ok(downloads.some((d) => d.id === "active"));
+  assert.ok(!downloads.some((d) => d.id === "0"));
+});
+
+test("losing the helper fails only what was running", () => {
+  const result = failActive([{ id: "a", state: "converting" }, { id: "b", state: "done" }], "gone");
+  assert.deepEqual(result, [{ id: "a", state: "failed", error: "gone" }, { id: "b", state: "done" }]);
+});
