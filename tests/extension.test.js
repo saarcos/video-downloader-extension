@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { failActive, upsert } from "../extension/lib/downloads.js";
+import { failActive, forNextPopup, upsert } from "../extension/lib/downloads.js";
 import { describe, selected } from "../extension/lib/formats.js";
 import { addStream, readPlaylist, withoutVariants } from "../extension/lib/streams.js";
 
@@ -25,12 +25,15 @@ test("qualities of a master are hidden and unrelated streams are kept", () => {
   assert.deepEqual(withoutVariants([master, low, unrelated]), [master, unrelated]);
 });
 
-test("the history forgets old finished downloads but never an active one", () => {
-  let downloads = [{ id: "active", state: "downloading" }];
-  for (let i = 0; i < 30; i++) downloads = upsert(downloads, { id: `${i}`, state: "done" });
-  assert.equal(downloads[0].id, "29");
-  assert.ok(downloads.some((d) => d.id === "active"));
-  assert.ok(!downloads.some((d) => d.id === "0"));
+test("the next popup shows only running downloads and unseen errors", () => {
+  const downloads = ["downloading", "done", "failed", "cancelled"].map((state) => ({ id: state, state }));
+  assert.deepEqual(forNextPopup(downloads).map((d) => d.id), ["downloading", "failed"]);
+});
+
+test("an update replaces the download and a new one goes first", () => {
+  let downloads = upsert([{ id: "a", state: "starting" }], { id: "a", state: "done" });
+  downloads = upsert(downloads, { id: "b", state: "starting" });
+  assert.deepEqual(downloads, [{ id: "b", state: "starting" }, { id: "a", state: "done" }]);
 });
 
 test("losing the helper fails only what was running", () => {

@@ -1,16 +1,17 @@
 const FINAL_STATES = ["done", "failed", "cancelled"];
-const HISTORY_LIMIT = 15;
 
 export const isActive = (download) => !FINAL_STATES.includes(download.state);
 
-/** Adds or updates a download, newest first, and forgets the oldest finished ones. */
+/** Adds or updates a download, newest first. */
 export function upsert(downloads, download) {
   const known = downloads.some((d) => d.id === download.id);
-  const next = known
+  return known
     ? downloads.map((d) => (d.id === download.id ? download : d))
     : [download, ...downloads];
-  return next.filter((d, i) => i < HISTORY_LIMIT || isActive(d));
 }
+
+/** What the next popup shows: the downloads that are running, and the errors nobody has seen. */
+export const forNextPopup = (downloads) => downloads.filter((d) => isActive(d) || d.state === "failed");
 
 /** The helper is gone, so nothing it was running can finish. */
 export const failActive = (downloads, error) =>

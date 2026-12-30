@@ -53,6 +53,9 @@ class Site(SimpleHTTPRequestHandler):
                 return
             self.path = self.path.replace("/open/", "/hls/")
         if self.path.endswith(".ts"):
+            if self.state.broken:
+                self.send_error(404)
+                return
             time.sleep(self.state.segment_delay)
         super().do_GET()
 
@@ -89,7 +92,7 @@ def media(tmp_path_factory):
 
 @pytest.fixture
 def site(media):
-    state = SimpleNamespace(segment_delay=0, requests=[])
+    state = SimpleNamespace(segment_delay=0, broken=False, requests=[])
     server = ThreadingHTTPServer(("127.0.0.1", 0), partial(Site, directory=media, state=state))
     server.daemon_threads = True
     threading.Thread(target=server.serve_forever, daemon=True).start()

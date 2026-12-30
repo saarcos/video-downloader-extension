@@ -1,4 +1,4 @@
-import { failActive, isActive, upsert } from "./lib/downloads.js";
+import { failActive, forNextPopup, isActive, upsert } from "./lib/downloads.js";
 import { addStream } from "./lib/streams.js";
 
 const HOST = "io.github.saarcos.video_downloader";
@@ -100,7 +100,10 @@ function onHelperMessage(message) {
     const { download } = message;
     updateDownloads((downloads) => upsert(downloads, download));
     if (!isActive(download)) {
-      if (!popup) notify(download);
+      if (!popup) {
+        notify(download);
+        updateDownloads(forNextPopup);
+      }
       running.delete(download.id);
       stopHelperIfIdle();
     }
@@ -139,6 +142,7 @@ chrome.runtime.onConnect.addListener((port) => {
   port.onMessage.addListener((message) => (message.type === "start" ? start(message) : send(message)));
   port.onDisconnect.addListener(() => {
     if (popup === port) popup = null;
+    updateDownloads((downloads) => downloads.filter(isActive)); // the user has seen the finished ones
     stopHelperIfIdle();
   });
 });

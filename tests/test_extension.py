@@ -138,11 +138,53 @@ def test_downloads_the_chosen_quality_and_remembers_it(helper_installed, browser
     popup = browser.open_popup(page)
     assert popup.get_by_role("radio", name="192 kbps").is_checked()
     popup.locator("#stream-list").get_by_role("button", name="Download").click()
-    [audio, _] = finish(popup, count=2)
+    [audio] = finish(popup)
     screenshot(popup, "quality-audio")
     assert streams_in(browser.output / "mp3" / audio) == {("mp3", "audio")}
     popup.get_by_text("Video", exact=True).click()
     assert popup.get_by_role("radio", name="Up to 360p").is_checked()
+
+
+def test_a_new_popup_shows_running_downloads_but_not_finished_ones(helper_installed, browser, site):
+    page = play(browser, f"{site.url}/watch")
+    popup = browser.open_popup(page)
+    popup.locator("#stream-list").get_by_role("button", name="Download").first.click()
+    finish(popup)
+    site.segment_delay = 0.5
+    popup.get_by_text("Audio", exact=True).click()
+    popup.locator("#stream-list").get_by_role("button", name="Download").first.click()
+    popup.locator("[data-state=downloading]").wait_for()
+    popup.close()
+
+    popup = browser.open_popup(page)
+    popup.locator("[data-state=downloading]").wait_for()
+    assert popup.locator("#download-list li").count() == 1
+    finish(popup)
+    popup.close()
+    popup = browser.open_popup(page)
+    popup.locator("#stream-list li").first.wait_for()
+    assert popup.locator("#download-list li").count() == 0
+
+
+def test_an_error_with_the_popup_closed_is_shown_once(helper_installed, browser, site):
+    page = play(browser, f"{site.url}/watch")
+    popup = browser.open_popup(page)
+    site.segment_delay = 0.5
+    popup.locator("#stream-list").get_by_role("button", name="Download").first.click()
+    popup.locator("[data-state=downloading]").wait_for()
+    popup.close()
+    site.broken = True
+    browser.worker.evaluate("""async () => {
+      while ((await chrome.storage.session.get("downloads")).downloads[0]?.state !== "failed")
+        await new Promise((r) => setTimeout(r, 200));
+    }""")
+
+    popup = browser.open_popup(page)
+    popup.locator("[data-state=failed]").wait_for()
+    popup.close()
+    popup = browser.open_popup(page)
+    popup.locator("#stream-list li").first.wait_for()
+    assert popup.locator("#download-list li").count() == 0
 
 
 def test_forgets_the_streams_of_the_previous_page(helper_installed, browser, site):
