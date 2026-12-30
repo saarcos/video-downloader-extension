@@ -25,7 +25,7 @@ h1, h2, p, ul { margin: 0; padding: 0; }
 h1 { font-size: 15px; overflow-wrap: anywhere; }
 h2 { font-size: 13px; }
 ul { list-style: none; }
-main, section { display: grid; gap: 10px; }
+main, section, .options { display: grid; gap: 10px; }
 main { gap: 16px; }
 
 .muted { color: var(--muted); font-size: 13px; }

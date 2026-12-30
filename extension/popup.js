@@ -48,12 +48,16 @@ function formatButtons(getRequest) {
     }));
 }
 
-function showPage(page) {
-  $("page-hint").textContent = HINTS[page.kind](page);
-  $("page-actions").replaceChildren(
-    ...(page.kind === "refused" ? [] : formatButtons(() => ({ url: tab.url, all: $("all").checked }))),
-  );
-  $("streams").open = !page.extractor;
+let page = null;
+let streamCount = 0;
+
+function showPage() {
+  if (!page) return;
+  const useStreams = !page.extractor && streamCount > 0;
+  const canDownload = page.kind !== "refused" && !useStreams;
+  $("page-hint").textContent = useStreams ? "Choose what to download from this page:" : HINTS[page.kind](page);
+  $("page-options").hidden = !canDownload;
+  if (useStreams) $("streams").open = true;
 }
 
 async function describeStream(stream) {
@@ -69,6 +73,8 @@ async function showStreams() {
   const key = `streams:${tab.id}`;
   const found = (await chrome.storage.session.get(key))[key] ?? [];
   const streams = withoutVariants(await Promise.all(found.map(describeStream)));
+  streamCount = streams.length;
+  showPage();
   $("streams").hidden = streams.length === 0;
   $("streams-summary").textContent = `Streams played on this page (${streams.length})`;
   $("stream-list").replaceChildren(...streams.map(({ url, headers, height }) => {
@@ -105,7 +111,10 @@ function showDownloads(downloads) {
 }
 
 background.onMessage.addListener((message) => {
-  if (message.type === "probe") showPage(message);
+  if (message.type === "probe") {
+    page = message;
+    showPage();
+  }
   if (message.type === "rejected") {
     $("notice").textContent = message.reason;
     $("notice").hidden = false;
@@ -124,6 +133,7 @@ chrome.storage.onChanged.addListener((changes) => {
 
 $("open-folder").onclick = () => background.postMessage({ type: "openFolder" });
 $("page-title").textContent = tab.title;
+$("page-actions").append(...formatButtons(() => ({ url: tab.url, all: $("all").checked })));
 if (/^https?:/.test(tab.url)) {
   background.postMessage({ type: "probe", url: tab.url });
   showStreams();

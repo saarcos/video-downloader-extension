@@ -17,11 +17,12 @@ FINAL = ("done", "failed", "cancelled")
 
 
 class Helper:
-    def __init__(self, folder):
+    def __init__(self, folder, **environment):
         self.output = folder / "out"
         self.temp = folder / "temp"
         self.temp.mkdir(exist_ok=True)
-        env = {**os.environ, "VIDEO_DOWNLOADER_DIR": str(self.output), "TEMP": str(self.temp), "TMP": str(self.temp)}
+        env = {**os.environ, "VIDEO_DOWNLOADER_DIR": str(self.output), "TEMP": str(self.temp), "TMP": str(self.temp),
+               **environment}
         self.process = subprocess.Popen([sys.executable, HOST], stdin=subprocess.PIPE, stdout=subprocess.PIPE, env=env)
         self.messages = queue.Queue()
         threading.Thread(target=self._read, daemon=True).start()
@@ -87,6 +88,13 @@ def test_reports_the_error_when_the_site_refuses(helper, site, missing):
     result = helper.result("one")
     assert result["state"] == "failed"
     assert "403" in result["error"]
+
+
+def test_works_when_an_antivirus_sets_a_key_log_for_the_browser(tmp_path, site):
+    helper = Helper(tmp_path, SSLKEYLOGFILE=str(tmp_path / "missing" / "keys.log"))
+    helper.send(**stream_request(site))
+    assert helper.result("one")["error"] is None
+    helper.close()
 
 
 def test_mp3_keeps_a_video_downloaded_before(helper, site):

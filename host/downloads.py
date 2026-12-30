@@ -93,6 +93,7 @@ def build_command(request, output_dir, cookie_file=None):
 
     command = [
         sys.executable, "-m", "yt_dlp", "--ignore-config", "--encoding", "utf-8", "--color", "never",
+        "--abort-on-unavailable-fragments",  # by default yt-dlp skips them and leaves a video with gaps
         "--newline", "--progress",
         "--progress-template",
         f"download:{MARK}progress %(progress.fragment_index)s %(progress.fragment_count)s "
@@ -112,6 +113,14 @@ def build_command(request, output_dir, cookie_file=None):
     if cookie_file:
         command += ["--cookies", str(cookie_file)]
     return command + ["--", request.url]
+
+
+def yt_dlp_environment():
+    environment = {**os.environ, "PYTHONUTF8": "1"}
+    # Some antivirus programs set this in browsers, and the helper inherits it from Chrome. Python
+    # then tries to log its TLS keys to a file it cannot open, and every request fails.
+    environment.pop("SSLKEYLOGFILE", None)
+    return environment
 
 
 def parse_percent(fields):
@@ -214,7 +223,7 @@ class Download:
                 self._process = subprocess.Popen(
                     command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                     encoding="utf-8", errors="replace", cwd=Path(__file__).parent,
-                    env={**os.environ, "PYTHONUTF8": "1"}, creationflags=subprocess.CREATE_NO_WINDOW,
+                    env=yt_dlp_environment(), creationflags=subprocess.CREATE_NO_WINDOW,
                 )
             error = None
             for line in self._process.stdout:

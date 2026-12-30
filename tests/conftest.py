@@ -8,8 +8,11 @@ from types import SimpleNamespace
 
 import pytest
 
-PAGE = b"""<!doctype html><title>Test player</title>
-<script>fetch("/hls/master.m3u8").then(r => r.text()).then(t => document.title = "Playing")</script>"""
+PLAYER = """<!doctype html><title>Test player</title><script type="module">
+  for (const name of ["master", "low"]) await (await fetch(`/%s/${name}.m3u8`)).text();
+  document.title = "Playing";
+</script>"""
+PLAYERS = {"/watch": PLAYER % "hls", "/watch-open": PLAYER % "open"}
 
 
 class Site(SimpleHTTPRequestHandler):
@@ -18,18 +21,21 @@ class Site(SimpleHTTPRequestHandler):
         super().__init__(*args, **kwargs)
 
     def do_GET(self):
-        if self.path == "/watch":
+        if self.path in PLAYERS:
             self.send_response(200)
             self.send_header("Content-Type", "text/html")
             self.send_header("Set-Cookie", "session=letmein; Path=/; HttpOnly")
             self.end_headers()
-            self.wfile.write(PAGE)
+            self.wfile.write(PLAYERS[self.path].encode())
             return
-        if self.path.startswith("/hls/"):
-            allowed = "session=letmein" in self.headers.get("Cookie", "")
-            if not allowed or not self.headers.get("Referer", "").endswith("/watch"):
+        # /hls/ needs the session and the Referer of the player. /open/ only needs the session.
+        if self.path.startswith(("/hls/", "/open/")):
+            has_session = "session=letmein" in self.headers.get("Cookie", "")
+            has_referer = self.headers.get("Referer", "").endswith("/watch")
+            if not has_session or (self.path.startswith("/hls/") and not has_referer):
                 self.send_error(403)
                 return
+            self.path = self.path.replace("/open/", "/hls/")
         if self.path.endswith(".ts"):
             time.sleep(self.state.segment_delay)
         super().do_GET()
