@@ -1,0 +1,20 @@
+# Session cookies give access to your accounts. Never commit them.
+*cookie*.txt
+*cookie*.json
+*cookie*.sqlite
+.env
+*.pem
+
+# Downloaded media
+downloads/
+descargas/
+*.mp4
+*.mp3
+*.part
+
+# Written by host/install.py
+host/generated/
+
+__pycache__/
+.pytest_cache/
+node_modules/
