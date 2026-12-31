@@ -85,7 +85,8 @@ def media(tmp_path_factory):
         (root / episode).mkdir()
         subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", f"testsrc=d={seconds}:s=160x120", "-f", "lavfi", "-i",
                         f"sine=d={seconds}", "-c:v", "libx264", "-c:a", "aac", "video.mp4"], cwd=root / episode, check=True)
-    subprocess.run(["ffmpeg", "-v", "error", "-stream_loop", "899", "-i", "clip.mp4", "-vn", "-c:a", "copy", "long.mp4"],
+    # Half an hour, so that its conversion can be interrupted. ALAC is fast to make.
+    subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "sine=d=1800", "-c:a", "alac", "long.mp4"],
                    cwd=root, check=True)
     return root
 

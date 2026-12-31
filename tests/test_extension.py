@@ -56,6 +56,11 @@ def browser(tmp_path):
             env={**os.environ, "VIDEO_DOWNLOADER_DIR": str(output), "TEMP": str(temp), "TMP": str(temp)},
         )
         worker = context.service_workers[0] if context.service_workers else context.wait_for_event("serviceworker")
+        # Playwright reports the worker before its code runs. A page opened too early would play unseen.
+        worker.evaluate("""async () => {
+          while (!globalThis.chrome?.webRequest?.onSendHeaders.hasListeners()) await new Promise((r) => setTimeout(r, 20));
+          await chrome.tabs.query({}); // by the time Chrome answers this, it has registered the listeners too
+        }""")
 
         def open_popup(page):
             page.bring_to_front()
