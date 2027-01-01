@@ -164,3 +164,7 @@ python -m pytest -m live    # downloads a real X post
 - **"No video recognized on this page".** Open the page of the video itself, not a feed. If the site is not supported, play the video and reopen the window.
 
 Download only what you have the right to download.
+
+## License
+
+[MIT](LICENSE). yt-dlp, FFmpeg and Deno are separate programs with their own licenses.
