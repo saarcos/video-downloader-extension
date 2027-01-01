@@ -1,14 +1,15 @@
 :root {
   color-scheme: light dark;
-  --bg: light-dark(#ffffff, #17213c);
-  --well: light-dark(#eef2f9, #202c4d);
-  --line: light-dark(#a9b5cd, #52638f);
-  --text: light-dark(#17264d, #eef2fb);
-  --muted: light-dark(#53607e, #a9b6d4);
-  --signal: #ffc533;
-  --signal-line: #c98f00;
-  --on-signal: #17264d;
-  --error: light-dark(#b3261e, #ffb0a3);
+  --bg: light-dark(#ffffff, #1c1829);
+  --soft: light-dark(#f4f0f4, #2e2640);
+  --line: light-dark(#dfd6df, #493c5c);
+  --text: light-dark(#1c1829, #f8f0ea);
+  --muted: light-dark(#6a5870, #b9aabf);
+  --button: light-dark(#3d2c4a, #ffe2ad);
+  --on-button: light-dark(#ffffff, #1c1829);
+  --signal: light-dark(#c8705a, #e88c70);
+  --error: light-dark(#b0182b, #ff9fae);
+  --edge: 16px;
 }
 
 * { box-sizing: border-box; }
@@ -17,125 +18,147 @@
 body {
   width: 360px;
   margin: 0;
-  padding: 16px;
   background: var(--bg);
   color: var(--text);
-  font: 14px/1.4 Bahnschrift, "Segoe UI", system-ui, sans-serif;
+  font: 14px/1.4 "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
 }
 
 h1, h2, p, ul, fieldset { margin: 0; padding: 0; }
 h1 {
   display: -webkit-box;
   overflow: hidden;
-  font-size: 17px;
+  font-size: 15px;
   font-weight: 600;
-  line-height: 1.25;
+  line-height: 1.3;
   overflow-wrap: anywhere;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
 }
-h2 { font-size: 14px; }
+h2 { font-size: 14px; font-weight: 600; }
 ul { list-style: none; }
-main { display: grid; gap: 14px; }
-header { display: grid; gap: 4px; }
-section, form, #video-options, #audio-options { display: grid; gap: 10px; }
-
 .muted { color: var(--muted); font-size: 13px; }
 .error { color: var(--error); font-size: 13px; overflow-wrap: anywhere; }
 .name { overflow-wrap: anywhere; }
+:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
 
-/* Choices. The inputs are real radio buttons, hidden behind their labels. */
+#setup { display: grid; gap: 10px; padding: var(--edge); }
+main { display: flex; flex-direction: column; gap: 14px; padding: 0 var(--edge) var(--edge); }
+main.no-choice .choice { display: none; }
+#choice-note:empty { display: none; }
 
-fieldset { position: relative; min-width: 0; border: 0; }
+/* The picture, with the quality on its lower edge like the time bar of a player */
+
+#picture { height: 184px; margin: 0 calc(-1 * var(--edge)); background: var(--soft); }
+#picture img { display: block; width: 100%; height: 100%; object-fit: cover; }
+main.no-picture { padding-top: var(--edge); }
+main.no-picture #picture { display: none; }
+main.no-picture header { order: -1; }
+main:not(.no-picture) #limit-row { margin-top: -22px; }
+
+#limit-row.off { visibility: hidden; }
+#limit {
+  --thumb: 14px;
+  display: block;
+  width: calc(100% + var(--thumb));
+  height: 16px;
+  margin: 0 calc(var(--thumb) / -2);
+  appearance: none;
+  border-radius: 8px;
+  background: none;
+  cursor: pointer;
+}
+#limit::-webkit-slider-runnable-track {
+  height: 4px;
+  margin: 0 calc(var(--thumb) / 2);
+  border-radius: 2px;
+  background: linear-gradient(var(--signal) 0 0) 0 / var(--filled) 100% no-repeat var(--line);
+}
+#limit::-webkit-slider-thumb {
+  width: var(--thumb);
+  height: var(--thumb);
+  margin-top: -5px;
+  appearance: none;
+  border-radius: 50%;
+  background: var(--signal);
+  box-shadow: 0 0 0 3px var(--bg);
+}
+#limit:focus-visible { outline: none; }
+#limit:focus-visible::-webkit-slider-thumb { outline: 2px solid var(--text); outline-offset: 3px; }
+#limit-stops { position: relative; height: 18px; margin-top: 2px; color: var(--muted); font-size: 12px; }
+#limit-stops span { position: absolute; left: var(--at); transform: translateX(-50%); cursor: pointer; }
+#limit-stops span:first-child { transform: none; }
+#limit-stops span:last-child { transform: translateX(-100%); }
+#limit-stops .on { color: var(--text); font-weight: 700; }
+
+/* Sites draw their logo for a white tab, so it gets a white background in the dark theme too */
+header { display: flex; align-items: center; gap: 12px; }
+header > div { min-width: 0; }
+#site-logo { flex: none; width: 36px; height: 36px; padding: 6px; border: 1px solid var(--line); border-radius: 10px; background: #fff; object-fit: contain; }
+
+/* Controls */
+
+.row { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+.row > span { min-width: 0; overflow-wrap: anywhere; }
+
+fieldset { display: flex; padding: 2px; border: 0; border-radius: 7px; background: var(--soft); }
 legend, fieldset input { position: absolute; width: 1px; height: 1px; overflow: hidden; opacity: 0; }
-fieldset label { cursor: pointer; user-select: none; }
-fieldset label:has(:focus-visible) { outline: 2px solid var(--text); outline-offset: 2px; z-index: 1; }
+fieldset label { padding: 5px 12px; border-radius: 5px; color: var(--muted); font-size: 13px; font-weight: 600; cursor: pointer; }
+fieldset label:hover { color: var(--text); }
+fieldset label:has(:checked) { background: var(--bg); color: var(--text); box-shadow: 0 1px 2px #0003; }
+fieldset label:has(:focus-visible) { outline: 2px solid var(--text); outline-offset: 1px; }
 
-.tabs { display: flex; gap: 18px; }
-.tabs label { padding-bottom: 3px; border-bottom: 3px solid transparent; color: var(--muted); font-weight: 600; }
-.tabs label:has(:checked) { border-color: var(--signal); color: var(--text); }
-
-/* Each quality is a frame inside the next one. The choice fills its frame and all the smaller ones. */
-.frames { height: 136px; }
-.frames label {
-  position: absolute;
-  bottom: 0;
-  left: 0;
-  width: calc(100% - var(--step) * 40px);
-  height: calc(100% - var(--step) * 16px);
-  padding: 3px 6px;
-  border: 1px solid var(--line);
-  border-radius: 3px;
-  background: var(--well);
-  font-size: 12px;
-  line-height: 1;
-  text-align: right;
+select {
+  padding: 5px 18px 5px 4px;
+  appearance: none;
+  field-sizing: content;
+  border: 0;
+  border-radius: 4px;
+  background:
+    linear-gradient(45deg, #0000 50%, var(--muted) 50%) right 5px center / 5px 5px no-repeat,
+    linear-gradient(-45deg, #0000 50%, var(--muted) 50%) right 0 center / 5px 5px no-repeat;
+  color: inherit;
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
 }
-.frames label:hover { border-color: var(--text); }
-.frames label:has(:checked), .frames label:has(:checked) ~ label {
-  border-color: var(--signal-line);
-  background: var(--signal);
-  color: var(--on-signal);
-}
-.frames label:has(:checked) { font-weight: 700; }
-
-.chips { display: flex; gap: 5px; }
-.chips label { flex: auto; padding: 4px 6px; text-align: center; border: 1px solid var(--line); border-radius: 3px; font-size: 13px; }
-.chips label:hover { border-color: var(--text); }
-.chips label:has(:checked) { border-color: var(--signal-line); background: var(--signal); color: var(--on-signal); font-weight: 600; }
-
-/* The same idea for sound: the choice fills its bar and all the lower ones. */
-.levels { display: flex; align-items: end; gap: 4px; }
-.levels label {
-  display: flex;
-  flex: 1;
-  align-items: end;
-  justify-content: center;
-  height: calc(28px + var(--step) * 11px);
-  padding-bottom: 6px;
-  border: 1px solid var(--line);
-  border-radius: 3px;
-  background: var(--well);
-  font-size: 12px;
-}
-.levels label:hover { border-color: var(--text); }
-.levels label:has(:checked), .levels label:has(~ label :checked) {
-  border-color: var(--signal-line);
-  background: var(--signal);
-  color: var(--on-signal);
-}
-.levels label:has(:checked) { font-weight: 700; }
-
-/* Actions */
+option { background: var(--bg); color: var(--text); }
 
 button {
-  padding: 5px 12px;
-  border: 1px solid var(--text);
-  border-radius: 4px;
-  background: transparent;
+  flex: none;
+  padding: 6px 12px;
+  border: 0;
+  border-radius: 6px;
+  background: var(--soft);
   color: var(--text);
   font: inherit;
   font-size: 13px;
   font-weight: 600;
   cursor: pointer;
 }
-button:hover { background: var(--well); }
-button.primary { padding: 10px 12px; background: var(--text); color: var(--bg); font-size: 15px; }
+button:hover { background: var(--line); }
+button.primary { flex: 1; padding: 11px; border-radius: 8px; background: var(--button); color: var(--on-button); font-size: 15px; }
 button.primary:hover { opacity: .88; }
-button.link { justify-self: start; padding: 0; border: 0; font-weight: 400; text-decoration: underline; }
-button.link:hover { background: none; }
-button:focus-visible, summary:focus-visible, .check input:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
-.check { display: flex; gap: 8px; align-items: center; font-size: 13px; }
-.check input { margin: 0; accent-color: var(--text); }
+button.primary:disabled {
+  opacity: 1;
+  background: linear-gradient(var(--signal) 0 0) 0 100% / var(--filled, 0) 4px no-repeat var(--soft);
+  color: var(--text);
+  cursor: default;
+}
+#cancel { padding: 11px 14px; border-radius: 8px; font-size: 15px; }
+button.link { align-self: start; padding: 0; background: none; color: var(--muted); font-weight: 400; }
+button.link:hover { color: var(--text); text-decoration: underline; }
+
+#page-options, #downloads { display: grid; gap: 10px; }
+.check { display: flex; gap: 8px; align-items: center; color: var(--muted); font-size: 13px; }
+.check input { margin: 0; accent-color: var(--button); }
 
 /* Lists */
 
 summary { cursor: pointer; font-weight: 600; }
-li { display: grid; gap: 6px; padding: 10px 0; border-top: 1px solid var(--well); }
-details li:first-child { margin-top: 8px; }
-.row { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
-.row > :first-child { min-width: 0; overflow-wrap: anywhere; }
-.row button { flex: none; }
-progress { width: 100%; height: 6px; border: 0; border-radius: 3px; overflow: hidden; background: var(--well); appearance: none; }
-progress::-webkit-progress-bar { background: var(--well); }
+li { display: grid; gap: 4px; padding: 10px 0; }
+li + li { border-top: 1px solid var(--line); }
+#downloads li:first-child { padding-top: 0; }
+li:last-child { padding-bottom: 0; }
+progress { width: 100%; height: 4px; margin-top: 2px; border: 0; border-radius: 2px; overflow: hidden; appearance: none; }
+progress::-webkit-progress-bar { background: var(--soft); }
 progress::-webkit-progress-value { background: var(--signal); }

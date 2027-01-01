@@ -84,11 +84,8 @@ def play(browser, url):
     return page
 
 
-def pick_frame(popup, title):
-    """Click the text of a quality, in its top right corner. The smaller qualities cover the center."""
-    frame = popup.get_by_title(title)
-    frame.wait_for()
-    frame.click(position={"x": frame.bounding_box()["width"] - 15, "y": 8})
+def chosen_limit(popup):
+    return popup.locator("#limit-stops .on").text_content()
 
 
 def screenshot(popup, name):
@@ -128,28 +125,69 @@ def test_downloads_the_chosen_quality_and_remembers_it(helper_installed, browser
     page.goto(f"{site.url}/watch-qualities")
     page.wait_for_function("document.title === 'Playing'")
     popup = browser.open_popup(page)
-    for quality in ("Up to 720p", "Up to 360p"):
-        pick_frame(popup, quality)
-    popup.get_by_text("H.264", exact=True).click()
+    popup.locator("#limit-stops").get_by_text("480p").click()
+    popup.get_by_role("slider", name="Quality").press("ArrowLeft")
+    popup.get_by_label("Video codec").select_option("H.264")
     screenshot(popup, "quality-video")
     popup.locator("#stream-list").get_by_role("button", name="Download").click()
     [name] = finish(popup)
     assert height_of(browser.output / name) == 360
 
     popup.get_by_text("Audio", exact=True).click()
-    popup.get_by_text("192", exact=True).click()
+    popup.locator("#limit-stops").get_by_text("192").click()
     popup.locator("#download-list").get_by_text("Done, video, up to 360p, H.264").wait_for()
     popup.close()
 
     popup = browser.open_popup(page)
-    assert popup.get_by_role("radio", name="192 kbps").is_checked()
+    assert chosen_limit(popup) == "192"
     popup.locator("#stream-list").get_by_role("button", name="Download").click()
     [audio] = finish(popup)
     screenshot(popup, "quality-audio")
     assert streams_in(browser.output / "mp3" / audio) == {("mp3", "audio")}
     popup.get_by_text("Video", exact=True).click()
-    assert popup.get_by_role("radio", name="Up to 360p").is_checked()
-    assert popup.get_by_role("radio", name="H.264").is_checked()
+    assert chosen_limit(popup) == "360p"
+    assert popup.get_by_label("Video codec").input_value() == "h264"
+
+
+def test_shows_the_video_on_screen_and_the_logo_of_the_site(helper_installed, browser, site):
+    page = browser.context.new_page()
+    page.goto(f"{site.url}/clip-page")
+    page.wait_for_function("document.querySelector('video').currentTime > 0.2")
+    popup = browser.open_popup(page)
+    popup.locator("#picture img").wait_for()
+    assert popup.locator("#picture img").get_attribute("src").startswith("data:image/jpeg")
+    popup.locator("#site-logo").wait_for()
+    assert popup.locator("#site-logo").get_attribute("src") == f"{site.url}/logo.svg"
+
+
+def test_shows_the_picture_of_the_page_if_there_is_no_video_on_screen(helper_installed, browser, site):
+    page = browser.context.new_page()
+    page.goto(f"{site.url}/shared-page")
+    popup = browser.open_popup(page)
+    popup.locator("#picture img").wait_for()
+    assert popup.locator("#picture img").get_attribute("src") == f"{site.url}/shared.svg"
+
+
+def test_a_page_without_a_picture_has_no_empty_space_for_it(helper_installed, browser, site):
+    popup = browser.open_popup(play(browser, f"{site.url}/watch"))
+    popup.locator("#stream-list li").first.wait_for()
+    assert not popup.locator("#picture").is_visible()
+
+
+def test_the_button_shows_its_download_and_can_cancel_it(helper_installed, browser, site):
+    page = browser.context.new_page()
+    # The link of a stream opened as a page, slow enough to see it advance
+    page.route("**/open/low.m3u8", lambda route: route.fulfill(content_type="text/html", body="<title>Slow</title>"))
+    browser.context.add_cookies([{"name": "session", "value": "letmein", "url": site.url}])
+    page.goto(f"{site.url}/open/low.m3u8")
+    site.segment_delay = 0.5
+    popup = browser.open_popup(page)
+    popup.locator("#download:enabled").click()
+    popup.locator("#download:disabled", has_text="Downloading").wait_for()
+    assert popup.locator("#download-list li").count() == 0
+    popup.locator("#cancel").click()
+    popup.locator("[data-state=cancelled]").wait_for()
+    assert popup.locator("#download").is_enabled()
 
 
 def test_a_new_popup_shows_running_downloads_but_not_finished_ones(helper_installed, browser, site):
@@ -282,7 +320,7 @@ def test_x_post_as_video_and_mp3(helper_installed, browser):
     page.route("**/*", lambda route: route.fulfill(content_type="text/html", body="<title>Captain America on X</title>"))
     page.goto("https://x.com/captainamerica/status/719944021058060289")
     popup = browser.open_popup(page)
-    popup.get_by_role("radio", name="Up to 360p").check(force=True)
+    popup.locator("#limit-stops").get_by_text("360p").click()
     popup.get_by_role("button", name="Download video, up to 360p").click()
     [video] = finish(popup)
     popup.get_by_role("radio", name="Audio").check(force=True)

@@ -1,11 +1,12 @@
 import CODECS from "../codecs.json" with { type: "json" };
 import FORMATS from "../formats.json" with { type: "json" };
 
-export const VIDEO_LIMITS = FORMATS.video;
 export const VIDEO_CODECS = Object.keys(CODECS);
-export const MP3_LIMITS = FORMATS.mp3;
 export const AUDIO_FORMATS = Object.keys(FORMATS).filter((format) => format !== "video");
 export const DEFAULT_CHOICE = { kind: "video", audio: "mp3", codec: null, limits: {} };
+
+/** The quality limits of a format from lowest to best, which is null. Empty if it has no limits. */
+export const limitsOf = (format) => (FORMATS[format].length ? [...FORMATS[format].toReversed(), null] : []);
 
 /** What a choice downloads. A quality of null is the best one, and a codec of null is any. Ignores saved values that are no longer offered. */
 export function selected({ kind, audio, codec, limits }) {

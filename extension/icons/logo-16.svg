@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
+  <!-- For 16 px: every edge falls on a pixel -->
+  <title>Video Downloader</title>
+  <linearGradient id="sky" x2="0" y2="1">
+    <stop stop-color="#1d3a5f"/>
+    <stop offset=".6" stop-color="#6d4560"/>
+    <stop offset="1" stop-color="#c8705a"/>
+  </linearGradient>
+  <rect width="128" height="128" rx="28" fill="url(#sky)"/>
+  <path d="M40 16h48v56h20L64 114 20 72h20z" fill="#ffe2ad"/>
+  <g fill="#3d2c4a">
+    <rect x="48" y="24" width="8" height="8"/>
+    <rect x="48" y="40" width="8" height="8"/>
+    <rect x="48" y="56" width="8" height="8"/>
+    <rect x="72" y="24" width="8" height="8"/>
+    <rect x="72" y="40" width="8" height="8"/>
+    <rect x="72" y="56" width="8" height="8"/>
+  </g>
+</svg>

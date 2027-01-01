@@ -14,6 +14,13 @@ PLAYER = """<!doctype html><title>Test player</title><script type="module">
 </script>"""
 PLAYERS = {"/watch": PLAYER % "hls", "/watch-open": PLAYER % "open",
            "/watch-qualities": PLAYER.replace("low", "360") % "qualities"}
+# A page with its own logo and a video on screen, and one with only the picture it gives to social networks
+LOGO = '<link rel="icon" href="/logo.svg">'
+PAGES = {
+    "/clip-page": f'<title>Clip</title>{LOGO}<meta property="og:image" content="/old.svg"><video src="/clip.mp4" muted autoplay loop></video>',
+    "/shared-page": f'<title>Shared</title>{LOGO}<meta property="og:image" content="/shared.svg">',
+}
+SVG = '<svg xmlns="http://www.w3.org/2000/svg" width="64" height="36"><rect width="64" height="36" fill="{}"/></svg>'
 QUALITIES = """#EXTM3U
 #EXT-X-STREAM-INF:BANDWIDTH=900000,RESOLUTION=1280x720,CODECS="avc1.64001f,mp4a.40.2"
 720.m3u8
@@ -35,6 +42,12 @@ class Site(SimpleHTTPRequestHandler):
             self.send_header("Content-Length", "3")
             self.end_headers()
             self.wfile.write(b"abc")
+            return
+        if self.path in PAGES:
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html")
+            self.end_headers()
+            self.wfile.write(PAGES[self.path].encode())
             return
         if self.path in PLAYERS:
             self.send_response(200)
@@ -88,6 +101,8 @@ def media(tmp_path_factory):
              "-c:v", encoder, "-c:a", "aac", "-f", "hls", "-hls_list_size", "0", f"{height}.m3u8"],
             cwd=root / "codecs", check=True, stderr=subprocess.DEVNULL)
     (root / "codecs" / "master.m3u8").write_text(QUALITIES.replace("avc1.64001f", "hvc1.1.6.L93.B0"))
+    for name, color in (("logo", "crimson"), ("shared", "teal"), ("old", "gray")):
+        (root / f"{name}.svg").write_text(SVG.format(color))
     for episode, seconds in (("ep1", 2), ("ep2", 5)):
         (root / episode).mkdir()
         subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", f"testsrc=d={seconds}:s=160x120", "-f", "lavfi", "-i",

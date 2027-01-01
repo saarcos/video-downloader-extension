@@ -14,27 +14,38 @@
   </section>
 
   <main id="main">
+    <div id="picture"><img alt="" hidden></div>
+
+    <div class="choice" id="limit-row">
+      <input type="range" id="limit" min="0" aria-label="Quality">
+      <div id="limit-stops" aria-hidden="true"></div>
+    </div>
+
     <header>
-      <h1 id="page-title"></h1>
-      <p class="muted" id="page-hint">Checking this page…</p>
+      <img id="site-logo" alt="" hidden>
+      <div>
+        <h1 id="page-title"></h1>
+        <p class="muted" id="site-name"></p>
+      </div>
     </header>
+    <p class="muted" id="page-hint" hidden></p>
 
-    <form id="choice" hidden>
-      <fieldset class="tabs" id="kinds"><legend>Type</legend></fieldset>
-      <div id="video-options">
-        <fieldset class="frames" id="video-limits"><legend>Video quality</legend></fieldset>
-        <fieldset class="chips" id="video-codecs"><legend>Video codec</legend></fieldset>
-        <p class="muted" id="codec-note"></p>
-      </div>
-      <div id="audio-options">
-        <fieldset class="chips" id="audio-formats"><legend>Audio format</legend></fieldset>
-        <fieldset class="levels" id="mp3-limits"><legend>MP3 bitrate</legend></fieldset>
-        <p class="muted" id="audio-note"></p>
-      </div>
-    </form>
+    <div class="choice row">
+      <fieldset id="kinds">
+        <legend>Type</legend>
+        <label><input type="radio" name="kind" value="video">Video</label>
+        <label><input type="radio" name="kind" value="audio">Audio</label>
+      </fieldset>
+      <select id="video-codec" aria-label="Video codec"></select>
+      <select id="audio-format" aria-label="Audio format"></select>
+    </div>
+    <p class="choice muted" id="choice-note"></p>
 
-    <section id="page-options" hidden>
-      <button class="primary" id="download"></button>
+    <section id="page-options">
+      <div class="row">
+        <button class="primary" id="download" disabled>Checking this page…</button>
+        <button id="cancel" hidden>Cancel</button>
+      </div>
       <label class="check"><input type="checkbox" id="all"> Download every video in this post or list</label>
     </section>
 

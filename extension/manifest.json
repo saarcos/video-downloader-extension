@@ -9,6 +9,7 @@
     "cookies",
     "nativeMessaging",
     "notifications",
+    "scripting",
     "storage",
     "tabs",
     "webNavigation",

@@ -66,7 +66,7 @@ The first command installs yt-dlp. The second tells Chrome where the helper is, 
 
 1. Open the page of the video, such as an X post. On other sites, play the video first.
 2. Press the extension icon.
-3. Choose **Video** or **Audio** and the quality, then press **Download**. The extension remembers your choice.
+3. Choose **Video** or **Audio**, drag the bar to the quality you want, then press **Download**. The extension remembers your choice.
 
 | Type | Choices |
 | --- | --- |
@@ -134,7 +134,7 @@ Cookies give access to your accounts, so:
 - On YouTube, the first try does not use your session. It is used only if that try fails, because YouTube can limit accounts that download.
 - `.gitignore` excludes cookie files, and git hooks look for cookies in every file and commit message, and block the commit or push. They also search for the exact values in your local cookie files. Turn the hooks on in each clone with `git config core.hooksPath .githooks`.
 
-Chrome warns that the extension can read data on all websites. It needs that to find streams and read the session on any site.
+Chrome warns that the extension can read data on all websites. It needs that to find streams, read the session and show a picture of the video on any site. It looks for the picture only when you open the extension, and does not save it.
 
 ## Command line
 
