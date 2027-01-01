@@ -48,7 +48,7 @@ A local server that is always running. The user has to start it, and it needs pr
 
 ## Data
 
-- **Download.** Link, format, quality limit and state. `extension/formats.json` lists the formats and limits, and both parts read it. Only the helper changes the state. The extension displays it.
+- **Download.** Link, format, quality limit, preferred video codec and state. `extension/formats.json` and `extension/codecs.json` list the choices, and both parts read them. Only the helper changes the state. The extension displays it.
 - **States.** `starting`, `downloading`, `converting`, and a final one, which is `done`, `failed` or `cancelled`.
 - **Detected stream.** A `.m3u8` or `.mpd` link seen in a tab, with the headers Chrome sent. It belongs to one page, and is deleted when the tab closes.
 

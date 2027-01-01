@@ -76,6 +76,18 @@ The first command installs yt-dlp. The second tells Chrome where the helper is, 
 | FLAC, WAV | Larger files. They cannot sound better than the site's audio |
 | Original | The site's own audio, without conversion when possible |
 
+For video you can also choose the codec, which is how the video is compressed:
+
+| Codec | When to choose it |
+| --- | --- |
+| Any | You want the best quality |
+| H.264 | The file must play on every device. YouTube has it only up to 1080p |
+| H.265 | You want a smaller file. Few sites have it |
+| VP9 | You want a smaller file. Common on YouTube |
+| AV1 | You want the smallest file, and your device is recent |
+
+The extension does not convert the video. If it does not have that codec, you get another one. The codec goes before the quality: H.264 with 4K gives 1080p on YouTube.
+
 The video quality is a limit. If the video does not have 1080p, you get the best one below it. If every quality is above the limit, you get the closest one.
 
 Videos go to `downloads/`, and each audio format to its own folder, such as `downloads/mp3/`. Set the `VIDEO_DOWNLOADER_DIR` environment variable to use another folder.

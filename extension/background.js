@@ -126,11 +126,11 @@ function notify({ state, title, files, error }) {
   });
 }
 
-async function start({ url, format, quality, all, headers, tabId }) {
+async function start({ url, format, quality, codec, all, headers, tabId }) {
   const id = crypto.randomUUID();
   running.add(id);
   try {
-    send({ type: "start", id, url, format, quality, all, headers, cookies: await cookiesFor(url, tabId) });
+    send({ type: "start", id, url, format, quality, codec, all, headers, cookies: await cookiesFor(url, tabId) });
   } catch (error) {
     running.delete(id);
     popup?.postMessage({ type: "rejected", id, reason: `The download could not start: ${error.message}` });

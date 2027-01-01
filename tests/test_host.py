@@ -95,6 +95,20 @@ def test_downloads_the_best_video_within_the_limit(helper, site, quality, height
     assert height_of(helper.output / result["files"][0]) == height
 
 
+@pytest.mark.parametrize("codec, name", [(None, "hevc"), ("h264", "h264"), ("h265", "hevc"), ("av1", "hevc")])
+def test_downloads_the_chosen_codec_or_another_if_there_is_none(helper, site, codec, name):
+    helper.send(type="start", id="one", url=f"{site.url}/codecs/master.m3u8", format="video", codec=codec)
+    result = helper.result("one")
+    assert (result["error"], result["codec"]) == (None, codec)
+    assert streams_in(helper.output / result["files"][0]) == {(name, "video"), ("aac", "audio")}
+
+
+def test_a_codec_works_when_the_site_does_not_tell_which_one_it_uses(helper, site):
+    helper.send(type="start", id="one", url=f"{site.url}/clip.mp4", format="video", codec="h264", quality=720)
+    result = helper.result("one")
+    assert (result["state"], result["error"]) == ("done", None)
+
+
 def test_mp3_has_the_chosen_bitrate(helper, site):
     helper.send(type="start", id="one", url=f"{site.url}/ep2/video.mp4", format="mp3", quality=128)
     [name] = helper.result("one")["files"]
@@ -112,7 +126,7 @@ def test_two_qualities_of_one_file_are_both_kept(helper, site):
 
 @pytest.mark.parametrize("choice", [
     {"format": "exe"}, {"format": "video", "quality": 1081}, {"format": "video", "quality": "720,ext"},
-    {"format": "flac", "quality": 320}])
+    {"format": "flac", "quality": 320}, {"format": "video", "codec": "h264']/b"}, {"format": "mp3", "codec": "h264"}])
 def test_rejects_a_quality_that_is_not_offered(helper, site, choice):
     helper.send(type="start", id="bad", url=f"{site.url}/clip.mp4", **choice)
     assert helper.wait_for(lambda m: m["type"] == "rejected")["id"] == "bad"

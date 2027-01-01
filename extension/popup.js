@@ -1,6 +1,6 @@
 import { isActive } from "./lib/downloads.js";
 import {
-  AUDIO_FORMATS, DEFAULT_CHOICE, describe, formatName, MP3_LIMITS, selected, VIDEO_LIMITS,
+  AUDIO_FORMATS, codecName, DEFAULT_CHOICE, describe, formatName, MP3_LIMITS, selected, VIDEO_CODECS, VIDEO_LIMITS,
 } from "./lib/formats.js";
 import { readPlaylist, withoutVariants } from "./lib/streams.js";
 
@@ -18,6 +18,12 @@ const AUDIO_NOTES = {
   flac: "Lossless format, so a larger file. It cannot sound better than the site's audio.",
   wav: "Uncompressed, so a very large file. It cannot sound better than the site's audio.",
   original: "The site's own audio, without conversion when possible.",
+};
+const CODEC_NOTES = {
+  h264: "Plays on every device. YouTube has it only up to 1080p.",
+  h265: "Smaller files than H.264. Few sites have it.",
+  vp9: "Smaller files than H.264. Common on YouTube.",
+  av1: "The smallest files. Older devices cannot play it well.",
 };
 const STATE_LABELS = {
   starting: "Starting…",
@@ -83,10 +89,13 @@ function addLimits(group, format, limits, label, name) {
 }
 
 function showChoice() {
-  const { format } = selected(choice);
-  $("video-limits").hidden = format !== "video";
+  const { format, codec } = selected(choice);
+  $("video-options").hidden = format !== "video";
   $("audio-options").hidden = format === "video";
   $("mp3-limits").hidden = format !== "mp3";
+  $("codec-note").textContent = codec
+    ? `${CODEC_NOTES[codec]} If this video does not have it, you get another codec.`
+    : "yt-dlp chooses the codec with the best quality.";
   $("audio-note").textContent = AUDIO_NOTES[format] ?? "";
   $("download").textContent = `Download ${describe(selected(choice))}`;
 }
@@ -95,6 +104,12 @@ addRadios("kinds", [["Video", "video"], ["Audio", "audio"]].map(([label, kind]) 
   { label, checked: choice.kind === kind, pick: () => choose({ kind }) })));
 addLimits("video-limits", "video", [null, ...VIDEO_LIMITS],
   (height) => (height === 2160 ? "4K" : `${height}p`), (height) => `Up to ${height}p`);
+addRadios("video-codecs", [null, ...VIDEO_CODECS].map((codec) => ({
+  label: codec ? codecName(codec) : "Any",
+  name: codec ? codecName(codec) : "Any codec",
+  checked: codec === selected({ ...choice, kind: "video" }).codec,
+  pick: () => choose({ codec }),
+})));
 addRadios("audio-formats", AUDIO_FORMATS.map((audio) => (
   { label: formatName(audio), checked: choice.audio === audio, pick: () => choose({ audio }) })));
 addLimits("mp3-limits", "mp3", [...MP3_LIMITS.toReversed(), null], String, (kbps) => `${kbps} kbps`);

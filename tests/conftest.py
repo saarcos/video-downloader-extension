@@ -81,6 +81,13 @@ def media(tmp_path_factory):
              "-c:v", "libx264", "-c:a", "aac", "-f", "hls", "-hls_list_size", "0", f"{height}.m3u8"],
             cwd=root / "qualities", check=True)
     (root / "qualities" / "master.m3u8").write_text(QUALITIES)
+    (root / "codecs").mkdir()
+    for height, size, encoder in ((360, "640x360", "libx264"), (720, "1280x720", "libx265")):
+        subprocess.run(
+            ["ffmpeg", "-v", "error", "-f", "lavfi", "-i", f"testsrc=d=2:s={size}:r=10", "-f", "lavfi", "-i", "sine=d=2",
+             "-c:v", encoder, "-c:a", "aac", "-f", "hls", "-hls_list_size", "0", f"{height}.m3u8"],
+            cwd=root / "codecs", check=True, stderr=subprocess.DEVNULL)
+    (root / "codecs" / "master.m3u8").write_text(QUALITIES.replace("avc1.64001f", "hvc1.1.6.L93.B0"))
     for episode, seconds in (("ep1", 2), ("ep2", 5)):
         (root / episode).mkdir()
         subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", f"testsrc=d={seconds}:s=160x120", "-f", "lavfi", "-i",

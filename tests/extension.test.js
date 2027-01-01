@@ -56,17 +56,25 @@ test("a tab remembers the streams of its latest pages only", () => {
 
 test("each format keeps its own quality", () => {
   const limits = { video: 720, mp3: 192 };
-  assert.deepEqual(selected({ kind: "video", audio: "mp3", limits }), { format: "video", quality: 720 });
-  assert.deepEqual(selected({ kind: "audio", audio: "mp3", limits }), { format: "mp3", quality: 192 });
-  assert.deepEqual(selected({ kind: "audio", audio: "flac", limits }), { format: "flac", quality: null });
+  assert.deepEqual(selected({ kind: "video", audio: "mp3", limits }), { format: "video", quality: 720, codec: null });
+  assert.deepEqual(selected({ kind: "audio", audio: "mp3", limits }), { format: "mp3", quality: 192, codec: null });
+  assert.deepEqual(selected({ kind: "audio", audio: "flac", limits }), { format: "flac", quality: null, codec: null });
 });
 
 test("a saved choice that is no longer offered falls back to a valid one", () => {
-  assert.deepEqual(selected({ kind: "audio", audio: "gone", limits: { mp3: 999 } }), { format: "mp3", quality: null });
+  assert.deepEqual(selected({ kind: "audio", audio: "gone", limits: { mp3: 999 } }), { format: "mp3", quality: null, codec: null });
 });
 
 test("a choice is described with its limit", () => {
   assert.equal(describe({ format: "video", quality: 720 }), "video, up to 720p");
   assert.equal(describe({ format: "mp3", quality: null }), "MP3, best quality");
   assert.equal(describe({ format: "flac", quality: null }), "FLAC");
+});
+
+test("the codec applies only to video, and only if it is offered", () => {
+  const choice = { audio: "mp3", limits: {} };
+  assert.equal(selected({ ...choice, kind: "video", codec: "av1" }).codec, "av1");
+  assert.equal(selected({ ...choice, kind: "audio", codec: "av1" }).codec, null);
+  assert.equal(selected({ ...choice, kind: "video", codec: "gone" }).codec, null);
+  assert.equal(describe({ format: "video", quality: 720, codec: "h264" }), "video, up to 720p, H.264");
 });

@@ -17,7 +17,10 @@ from sites import probe
 
 # The formats the extension offers, each with its quality limits: height in pixels for video, kbps for mp3.
 # The other audio formats have none, because yt-dlp ignores the bitrate when it can copy the audio unchanged.
-FORMATS = json.loads((Path(__file__).parents[1] / "extension" / "formats.json").read_text(encoding="utf-8"))
+EXTENSION = Path(__file__).parents[1] / "extension"
+FORMATS = json.loads((EXTENSION / "formats.json").read_text(encoding="utf-8"))
+# The video codecs the extension offers, each with a pattern for the names that sites give it
+CODECS = json.loads((EXTENSION / "codecs.json").read_text(encoding="utf-8"))
 # Sites often have audio that already uses these codecs. Choosing it avoids a conversion that loses quality.
 SAME_CODEC = {"m4a": "aac", "opus": "opus"}
 FINAL_STATES = ("done", "failed", "cancelled")
@@ -32,13 +35,14 @@ class Request:
     url: str
     format: str
     quality: int | None = None  # None is the best available
+    codec: str | None = None  # of the video. None is any
     all_videos: bool = False
     headers: dict = field(default_factory=dict)
     cookies: tuple = ()
 
     @property
     def key(self):
-        return self.url, self.format, self.quality, self.all_videos
+        return self.url, self.format, self.quality, self.codec, self.all_videos
 
 
 def parse_request(message):
@@ -51,11 +55,15 @@ def parse_request(message):
         raise ValueError(f"The format must be one of: {', '.join(FORMATS)}.")
     if quality is not None and quality not in FORMATS[format]:
         raise ValueError(f"The quality {quality} is not available for {format}.")
+    codec = message.get("codec")
+    if codec is not None and (format != "video" or codec not in CODECS):
+        raise ValueError(f"The codec {codec} is not available for {format}.")
     return Request(
         id=str(message["id"]),
         url=url,
         format=format,
         quality=quality,
+        codec=codec,
         all_videos=bool(message.get("all")),
         headers={k: v for k, v in (message.get("headers") or {}).items() if "\n" not in v and "\r" not in v},
         cookies=tuple(message.get("cookies") or ()),
@@ -143,15 +151,18 @@ def delete_old_partials(output_dir):
                 shutil.rmtree(partial, ignore_errors=True)
 
 
-def quality_suffix(request):
-    """Two qualities of one video need two names, or yt-dlp takes the first file for the second."""
-    if request.quality is None:
-        return ""
-    return f" (max {request.quality}p)" if request.format == "video" else f" ({request.quality} kbps)"
+def choice_suffix(request):
+    """Two versions of one video need two names, or yt-dlp takes the first file for the second."""
+    choices = []
+    if request.quality:
+        choices.append(f"max {request.quality}p" if request.format == "video" else f"{request.quality} kbps")
+    if request.codec:
+        choices.append(f"prefer {request.codec}")
+    return f" ({', '.join(choices)})" if choices else ""
 
 
 def file_name(request, workspace):
-    suffix = quality_suffix(request)
+    suffix = choice_suffix(request)
     if is_stream(request.url):
         prefix = "video" if request.format == "video" else "audio"
         return f"{prefix}_{workspace.started()}_{short_hash(request.url)[:4]}{suffix}.%(ext)s"
@@ -169,8 +180,17 @@ def literal_path(path):
 def format_options(request):
     """What to download, and what to convert it to. `lang` goes first to keep the original language."""
     if request.format == "video":
-        limit = ["-S", f"lang,res:{request.quality}"] if request.quality else []
-        return ["--merge-output-format", "mp4", *limit]
+        order = ["lang"]
+        if request.quality:
+            order.append(f"res:{request.quality}")
+        if request.codec == "h264":
+            order.append("acodec:aac")  # people choose H.264 to play the file anywhere, and that needs AAC too
+        options = ["--merge-output-format", "mp4", "-S", ",".join(order)]
+        if request.codec:
+            # The ? accepts videos whose codec the site does not tell. Without a match, any codec is better than nothing.
+            wanted = f"[vcodec~=?'{CODECS[request.codec]}']"
+            options += ["-f", f"bv*{wanted}+ba/b{wanted}/bv*+ba/b"]
+        return options
     if request.format == "original":
         return ["-x", "--audio-format", "best"]
     quality = f"{request.quality}K" if request.quality else "0"
@@ -239,7 +259,7 @@ class Download:
     def snapshot(self):
         return {
             "id": self.request.id, "url": self.request.url, "format": self.request.format,
-            "quality": self.request.quality,
+            "quality": self.request.quality, "codec": self.request.codec,
             "state": self.state, "title": self.title, "percent": self.percent,
             "error": self.error, "files": [Path(f).name for f in self.files],
         }

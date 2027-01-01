@@ -130,6 +130,7 @@ def test_downloads_the_chosen_quality_and_remembers_it(helper_installed, browser
     popup = browser.open_popup(page)
     for quality in ("Up to 720p", "Up to 360p"):
         pick_frame(popup, quality)
+    popup.get_by_text("H.264", exact=True).click()
     screenshot(popup, "quality-video")
     popup.locator("#stream-list").get_by_role("button", name="Download").click()
     [name] = finish(popup)
@@ -137,7 +138,7 @@ def test_downloads_the_chosen_quality_and_remembers_it(helper_installed, browser
 
     popup.get_by_text("Audio", exact=True).click()
     popup.get_by_text("192", exact=True).click()
-    popup.locator("#download-list").get_by_text("Done, video, up to 360p").wait_for()
+    popup.locator("#download-list").get_by_text("Done, video, up to 360p, H.264").wait_for()
     popup.close()
 
     popup = browser.open_popup(page)
@@ -148,6 +149,7 @@ def test_downloads_the_chosen_quality_and_remembers_it(helper_installed, browser
     assert streams_in(browser.output / "mp3" / audio) == {("mp3", "audio")}
     popup.get_by_text("Video", exact=True).click()
     assert popup.get_by_role("radio", name="Up to 360p").is_checked()
+    assert popup.get_by_role("radio", name="H.264").is_checked()
 
 
 def test_a_new_popup_shows_running_downloads_but_not_finished_ones(helper_installed, browser, site):

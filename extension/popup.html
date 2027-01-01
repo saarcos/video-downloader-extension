@@ -21,7 +21,11 @@
 
     <form id="choice" hidden>
       <fieldset class="tabs" id="kinds"><legend>Type</legend></fieldset>
-      <fieldset class="frames" id="video-limits"><legend>Video quality</legend></fieldset>
+      <div id="video-options">
+        <fieldset class="frames" id="video-limits"><legend>Video quality</legend></fieldset>
+        <fieldset class="chips" id="video-codecs"><legend>Video codec</legend></fieldset>
+        <p class="muted" id="codec-note"></p>
+      </div>
       <div id="audio-options">
         <fieldset class="chips" id="audio-formats"><legend>Audio format</legend></fieldset>
         <fieldset class="levels" id="mp3-limits"><legend>MP3 bitrate</legend></fieldset>
